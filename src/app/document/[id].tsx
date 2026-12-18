@@ -20,7 +20,7 @@ import * as Speech from "expo-speech";
 import * as Print from "expo-print";
 import * as Sharing from "expo-sharing";
 import { File, Paths } from "expo-file-system";
-import { Screen, Heading, Panel, Notice, Loading } from "../../ui/components";
+import { Screen, Heading, Panel, Notice, Loading, ActionButton } from "../../ui/components";
 import { SourceImage } from "../../ui/source-image";
 import { SourceReview } from "../../ui/source-review";
 import { speechSourceIds } from "../../domain/ocr";
@@ -33,6 +33,7 @@ import {
 import { useSettings } from "../../ui/store";
 import { repository, preference } from "../../data/repository";
 import { ai } from "../../data/ai";
+import { recognizeDocument } from "../../data/ingestion";
 import {
   applySummary,
   applyQuiz,
@@ -466,8 +467,12 @@ function Reader({ document }: { document: Document }) {
   // Tự động tạo Quiz trắc nghiệm thông minh có xáo trộn ngẫu nhiên
   async function generateAiQuiz() {
     if (!document) return;
+    if (!isOwner) {
+      setError("Hãy lưu bản sao vào thư viện trước khi tạo bộ câu hỏi.");
+      return;
+    }
     const questions: QuizQuestion[] = [];
-    const summary = document.ai?.summary;
+    const summary = document.ai?.version === document.version ? document.ai.summary : undefined;
 
     if (summary && summary.terms.length > 0) {
       summary.terms.slice(0, 3).forEach((term, idx) => {
@@ -526,7 +531,11 @@ function Reader({ document }: { document: Document }) {
       });
     }
 
-    await update(applyQuiz(document, questions));
+    if (!questions.length) {
+      setError("Chưa có văn bản để tạo câu hỏi.");
+      return;
+    }
+    await safe(() => update(applyQuiz(document, questions)));
     setQuizSubmitted(false);
     setQuizAnswers({});
   }
@@ -535,13 +544,16 @@ function Reader({ document }: { document: Document }) {
   async function handleExport() {
     setExporting(true);
     try {
+      const exportAi = document.ai?.version === document.version ? document.ai : undefined;
+      const escape = (value: string) => value.replaceAll("&", "&amp;")
+        .replaceAll("<", "&lt;").replaceAll(">", "&gt;");
       const html = `
         <!DOCTYPE html>
         <html>
           <head>
             <meta charset="utf-8" />
             <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-            <title>${document.title}</title>
+            <title>${escape(document.title)}</title>
             <style>
               body { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif; padding: 36px; line-height: 1.6; color: #0F172A; background: #FFFFFF; max-width: 800px; margin: 0 auto; }
               h1 { color: #1E40AF; border-bottom: 2px solid #2463EB; padding-bottom: 8px; margin-bottom: 4px; }
@@ -559,28 +571,28 @@ function Reader({ document }: { document: Document }) {
             </style>
           </head>
           <body>
-            <h1>${document.title}</h1>
+            <h1>${escape(document.title)}</h1>
             <div class="meta">
               Ứng dụng học tập LearnAccess • Ngày xuất: ${new Date().toLocaleDateString("vi-VN")}
-              ${document.folder ? ` • Môn học: <strong>${document.folder}</strong>` : ""}
-              ${document.authorName ? ` • Tác giả: <strong>${document.authorName}</strong>` : ""}
+              ${document.folder ? ` • Môn học: <strong>${escape(document.folder)}</strong>` : ""}
+              ${document.authorName ? ` • Tác giả: <strong>${escape(document.authorName)}</strong>` : ""}
             </div>
 
             ${
-              document.ai?.version === document.version && document.ai?.summary
+              exportAi?.summary
                 ? `
               <h2>TÓM TẮT TRỌNG TÂM</h2>
               <div class="summary-box">
-                <p><strong>Tổng quan:</strong> ${document.ai.summary.overview}</p>
+                <p><strong>Tổng quan:</strong> ${escape(exportAi.summary.overview)}</p>
                 <div style="margin-top: 10px;">
-                  ${document.ai.summary.points.map((p, i) => `<div class="point">• <strong>Ý ${i + 1}:</strong> ${p.text}</div>`).join("")}
+                  ${exportAi.summary.points.map((p, i) => `<div class="point">• <strong>Ý ${i + 1}:</strong> ${escape(p.text)}</div>`).join("")}
                 </div>
                 ${
-                  document.ai.summary.terms.length
+                  exportAi.summary.terms.length
                     ? `
                   <h3 style="margin-top: 14px; font-size: 15px;">Thuật ngữ quan trọng:</h3>
                   <div>
-                    ${document.ai.summary.terms.map((t) => `<div class="term">${t.text}</div>`).join(" ")}
+                    ${exportAi.summary.terms.map((t) => `<div class="term">${escape(t.text)}</div>`).join(" ")}
                   </div>
                 `
                     : ""
@@ -591,19 +603,18 @@ function Reader({ document }: { document: Document }) {
             }
 
             ${
-              document.ai?.version === document.version &&
-              document.ai?.quiz?.length
+              exportAi?.quiz?.length
                 ? `
               <h2>CÂU HỎI ÔN TẬP (QUIZ)</h2>
-              ${document.ai.quiz
+              ${exportAi.quiz
                 .map(
                   (q, i) => `
                 <div class="quiz-box">
-                  <p><strong>Câu ${i + 1}:</strong> ${q.question}</p>
+                  <p><strong>Câu ${i + 1}:</strong> ${escape(q.question)}</p>
                   <ul style="list-style-type: none; padding-left: 0;">
-                    ${q.options.map((opt) => `<li style="padding: 2px 0;">${opt}</li>`).join("")}
+                    ${q.options.map((opt) => `<li style="padding: 2px 0;">${escape(opt)}</li>`).join("")}
                   </ul>
-                  <p style="font-size: 13px; color: #15803d;"><strong>Đáp án & Giải thích:</strong> ${q.explanation}</p>
+                  <p style="font-size: 13px; color: #15803d;"><strong>Đáp án & Giải thích:</strong> ${escape(q.explanation)}</p>
                 </div>
               `,
                 )
@@ -617,8 +628,8 @@ function Reader({ document }: { document: Document }) {
               .map(
                 (b) => `
               <div class="block ${b.highlight ? `highlight-${b.highlight}` : ""}">
-                <p style="margin: 0;">${b.text}</p>
-                ${b.note ? `<div class="note">📝 <strong>Ghi chú cá nhân:</strong> ${b.note}</div>` : ""}
+                <p style="margin: 0;">${escape(b.text)}</p>
+                ${b.note ? `<div class="note">📝 <strong>Ghi chú cá nhân:</strong> ${escape(b.note)}</div>` : ""}
               </div>
             `,
               )
@@ -654,7 +665,7 @@ function Reader({ document }: { document: Document }) {
             await Sharing.shareAsync(shareUri, {
               UTI: ".pdf",
               mimeType: "application/pdf",
-              dialogTitle: `Xuất bài học PDF: ${document.title}`,
+              dialogTitle: `Xuất bài học PDF: ${escape(document.title)}`,
             });
           } else {
             await Print.printAsync({ html });
@@ -743,6 +754,7 @@ function Reader({ document }: { document: Document }) {
   }
 
   const stale = document.ai && document.ai.version !== document.version;
+  const currentAi = stale ? undefined : document.ai;
   const segments = speechSegments(document, mode);
   const listeningSourceIds = speechSourceIds(document, mode, index);
   const listeningPages = [
@@ -758,12 +770,12 @@ function Reader({ document }: { document: Document }) {
   const reviewedCount = imageBlocks.filter((block) => block.reviewedAt).length;
 
   // Flashcards chuẩn bị
-  const flashcards = document.ai?.flashcards ?? [];
+  const flashcards = currentAi?.flashcards ?? [];
   const currentCard = flashcards[cardIndex];
   const knownCount = flashcards.filter((f) => f.known).length;
 
   // Quiz chuẩn bị
-  const quiz = document.ai?.quiz ?? [];
+  const quiz = currentAi?.quiz ?? [];
   const quizScore = quiz.reduce(
     (score, q) => (quizAnswers[q.id] === q.correctIndex ? score + 1 : score),
     0,
@@ -777,35 +789,23 @@ function Reader({ document }: { document: Document }) {
           flexDirection: "row",
           alignItems: "center",
           justifyContent: "space-between",
-          marginBottom: 2,
+          marginBottom: 4,
         }}
       >
         <IconButton
           icon="arrow-left"
           size={24}
-          style={{ margin: 0 }}
-          onPress={() =>
-            router.canGoBack() ? router.back() : router.replace("/")
-          }
+          style={{ margin: 0, width: 48, height: 48 }}
+          accessibilityLabel="Quay lại"
+          onPress={() => (router.canGoBack() ? router.back() : router.replace("/"))}
         />
 
         <View style={{ flexDirection: "row", alignItems: "center" }}>
-          {isOwner && (
-            <IconButton
-              icon="folder-outline"
-              size={20}
-              accessibilityLabel="Gán thư mục"
-              onPress={() => {
-                setFolderText(document.folder || "");
-                setFolderDialog(true);
-              }}
-            />
-          )}
-
           <IconButton
             icon="file-pdf-box"
             size={20}
             accessibilityLabel="Xuất PDF"
+              style={{ margin: 0, width: 48, height: 48 }}
             loading={exporting}
             disabled={exporting}
             onPress={handleExport}
@@ -817,6 +817,7 @@ function Reader({ document }: { document: Document }) {
               size={20}
               iconColor={document.isPublic ? t.colors.primary : undefined}
               accessibilityLabel="Chia sẻ cộng đồng"
+              style={{ margin: 0, width: 48, height: 48 }}
               onPress={() => {
                 if (isGuest) {
                   setAuthReason(
@@ -839,6 +840,7 @@ function Reader({ document }: { document: Document }) {
               iconColor={document.favorite ? "#EAB308" : undefined}
               size={20}
               accessibilityLabel="Yêu thích"
+              style={{ margin: 0, width: 48, height: 48 }}
               onPress={() => {
                 void update({ ...document, favorite: !document.favorite });
               }}
@@ -850,43 +852,26 @@ function Reader({ document }: { document: Document }) {
               icon="delete-outline"
               size={20}
               accessibilityLabel="Xóa"
+              style={{ margin: 0, width: 48, height: 48 }}
               onPress={() => setDeleting(true)}
             />
           )}
         </View>
       </View>
 
-      {/* Tiêu đề tài liệu to rõ ràng, không bị co ép */}
-      <Pressable
-        style={{
-          paddingVertical: 6,
-          paddingHorizontal: 4,
-          marginBottom: 10,
-        }}
-        onPress={() => {
-          if (isOwner) {
-            setTitle(document.title);
-            setRenaming(true);
-          }
-        }}
-      >
-        <View
-          style={{ flexDirection: "row", alignItems: "flex-start", gap: 8 }}
-        >
-          <Text
-            variant="headlineSmall"
-            style={{ fontWeight: "800", flex: 1, lineHeight: 30 }}
-            numberOfLines={3}
-          >
+      <View style={{ gap: 8, paddingBottom: 12 }}>
+        <View style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
+          <Text variant="headlineSmall" accessibilityRole="header"
+            style={{ flex: 1, minWidth: 0, fontWeight: "700" }} numberOfLines={2}>
             {document.title.length === 36 && document.title.includes("-")
-              ? "Bài học mới (Chạm để đổi tên)"
+              ? "Bài học mới"
               : document.title}
           </Text>
           {isOwner && (
             <IconButton
               icon="pencil-outline"
-              size={18}
-              style={{ margin: 0, marginTop: 4 }}
+              size={20}
+              style={{ margin: 0, width: 48, height: 48 }}
               accessibilityLabel="Đổi tên"
               onPress={() => {
                 setTitle(document.title);
@@ -895,37 +880,23 @@ function Reader({ document }: { document: Document }) {
             />
           )}
         </View>
-
-        <View
-          style={{
-            flexDirection: "row",
-            gap: 8,
-            alignItems: "center",
-            marginTop: 6,
-            flexWrap: "wrap",
-          }}
-        >
-          {document.folder ? (
-            <Chip compact icon="folder-outline">
-              {document.folder}
+        <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 8, alignItems: "center" }}>
+          {isOwner ? (
+            <Chip icon="folder-outline" accessibilityLabel="Gán thư mục"
+              onPress={() => {
+                setFolderText(document.folder || "");
+                setFolderDialog(true);
+              }}>
+              {document.folder || "Gán thư mục"}
             </Chip>
-          ) : (
-            <Chip
-              compact
-              icon="folder-plus-outline"
-              onPress={() => isOwner && setFolderDialog(true)}
-            >
-              Chưa gắn thư mục
-            </Chip>
-          )}
-          <Chip compact icon="text-box-outline">
-            {document.blocks.length} đoạn văn
-          </Chip>
-          <Chip compact icon="calendar-outline">
-            {new Date(document.updatedAt).toLocaleDateString("vi-VN")}
-          </Chip>
+          ) : document.folder ? (
+            <Text variant="labelMedium">{document.folder}</Text>
+          ) : null}
+          <Text variant="bodySmall" style={{ color: t.colors.onSurfaceVariant }}>
+            {document.blocks.length} đoạn · {new Date(document.updatedAt).toLocaleDateString("vi-VN")}
+          </Text>
         </View>
-      </Pressable>
+      </View>
 
       {/* Banner nếu là bài của cộng đồng */}
       {!isOwner && (
@@ -969,13 +940,13 @@ function Reader({ document }: { document: Document }) {
               }
               safe(async () => {
                 setCloning(true);
-                const clone = await repository.cloneToMyLibrary(
-                  document,
-                  ownerId,
-                );
-                await refreshDocuments();
-                setCloning(false);
-                router.replace(`/document/${clone.id}`);
+                try {
+                  const clone = await repository.cloneToMyLibrary(document, ownerId);
+                  await refreshDocuments();
+                  router.replace(`/document/${clone.id}`);
+                } finally {
+                  setCloning(false);
+                }
               });
             }}
           >
@@ -984,25 +955,48 @@ function Reader({ document }: { document: Document }) {
         </View>
       )}
 
-      {/* 4 Tabs học tập */}
-      <SegmentedButtons
-        value={tab}
-        onValueChange={(value) => {
-          stop();
-          setTab(value);
-        }}
-        buttons={[
-          { value: "text", label: "Văn bản" },
-          { value: "summary", label: "Tóm tắt" },
-          { value: "study", label: "Ôn tập" },
-          { value: "listen", label: "Nghe" },
-        ]}
-        style={{ marginBottom: 6 }}
-      />
+      <View accessibilityRole="tablist" style={{ flexDirection: "row", gap: 4, marginBottom: 8 }}>
+        {([
+          ["text", "Văn bản"],
+          ["summary", "Tóm tắt"],
+          ["study", "Ôn tập"],
+          ["listen", "Nghe"],
+        ] as const).map(([value, label]) => (
+          <Pressable
+            key={value}
+            accessibilityRole="tab"
+            accessibilityState={{ selected: tab === value }}
+            onPress={() => {
+              stop();
+              setTab(value);
+            }}
+            style={({ pressed }) => ({
+              flex: 1,
+              minHeight: 48,
+              borderRadius: 12,
+              paddingHorizontal: 4,
+              paddingVertical: 8,
+              justifyContent: "center",
+              backgroundColor: tab === value ? t.colors.primaryContainer : t.colors.surface,
+              borderWidth: 1,
+              borderColor: tab === value ? t.colors.primary : t.colors.outlineVariant,
+              opacity: pressed ? 0.75 : 1,
+            })}
+          >
+            <Text variant="labelLarge" style={{
+              textAlign: "center",
+              color: tab === value ? t.colors.onPrimaryContainer : t.colors.onSurface,
+              fontWeight: tab === value ? "700" : "500",
+            }}>
+              {label}
+            </Text>
+          </Pressable>
+        ))}
+      </View>
 
       <ScrollView
         ref={scroll}
-        contentContainerStyle={{ gap: 14, paddingBottom: 160 }}
+        contentContainerStyle={{ gap: 16, paddingTop: 4, paddingBottom: 24 }}
         keyboardShouldPersistTaps="handled"
       >
         {!!error && <Notice error text={error} />}
@@ -1013,6 +1007,33 @@ function Reader({ document }: { document: Document }) {
         {/* Tab 1: VĂN BẢN (Text) - Không bị chia ô vụn vặt, tràn to toàn màn hình */}
         {tab === "text" && (
           <View style={{ gap: 12 }}>
+            {document.pages.some((page) => page.uri) && (
+              <ActionButton
+                mode="contained-tonal"
+                icon="file-document-edit-outline"
+                onPress={() => {
+                  stop();
+                  router.push({ pathname: "/worksheet/[id]", params: { id } });
+                }}
+              >
+                Điền phiếu giấy
+              </ActionButton>
+            )}
+            {isOwner && document.pages.some((page) => page.uri && page.status !== "done") && (
+              <ActionButton mode="outlined" icon="text-recognition" disabled={busy}
+                onPress={() => void safe(async () => {
+                  const latest = await repository.get(id, ownerId);
+                  if (!latest || latest.ownerId !== ownerId) return;
+                  const result = await recognizeDocument(latest, new AbortController().signal, () => {});
+                  await refreshDocuments();
+                  if (result.pages.some((page) => page.status !== "done")) {
+                    throw new Error("Một số trang chưa nhận diện được. Hãy kiểm tra ảnh rồi thử lại.");
+                  }
+                })}>
+                Nhận diện các trang còn lại
+              </ActionButton>
+            )}
+
             {imageBlocks.length > 0 && (
               <Panel>
                 <Text variant="titleMedium">Kiểm chứng trước khi học</Text>
@@ -1044,7 +1065,8 @@ function Reader({ document }: { document: Document }) {
                 flexDirection: "row",
                 justifyContent: "space-between",
                 alignItems: "center",
-                paddingHorizontal: 2,
+                flexWrap: "wrap",
+                gap: 8,
               }}
             >
               {document.pages.length > 0 && (
@@ -1067,7 +1089,7 @@ function Reader({ document }: { document: Document }) {
                     })
                   }
                 />
-                <Text style={{ fontSize: 13, opacity: 0.6 }}>
+                <Text variant="bodySmall" style={{ color: t.colors.onSurfaceVariant }}>
                   {settings.fontSize}px
                 </Text>
                 <IconButton
@@ -1480,15 +1502,17 @@ function Reader({ document }: { document: Document }) {
                       />
                       <Button
                         mode={currentCard?.known ? "outlined" : "contained"}
-                        textColor={currentCard?.known ? "#15803D" : undefined}
+                        textColor={currentCard?.known ? t.colors.primary : undefined}
                         icon={currentCard?.known ? "check" : "check-outline"}
+                        disabled={!isOwner || !currentCard}
                         onPress={async () => {
+                          if (!currentCard) return;
                           const updated = [...flashcards];
                           updated[cardIndex] = {
                             ...updated[cardIndex],
                             known: !updated[cardIndex].known,
                           };
-                          await update(applyFlashcards(document, updated));
+                          await safe(() => update(applyFlashcards(document, updated)));
                         }}
                       >
                         {currentCard?.known
@@ -1801,7 +1825,7 @@ function Reader({ document }: { document: Document }) {
         {tab === "listen" && (
           <>
             <Panel>
-              <Text variant="titleLarge">Để bài học cất tiếng</Text>
+              <Text variant="titleLarge">Nghe tài liệu</Text>
               <SegmentedButtons
                 value={mode}
                 onValueChange={(value) => {
@@ -1836,6 +1860,7 @@ function Reader({ document }: { document: Document }) {
                 <Button
                   mode="contained"
                   icon={playing ? "pause" : "play"}
+                  contentStyle={{ minHeight: 48 }}
                   onPress={() => (playing ? stop() : play(index))}
                 >
                   {playing ? "Tạm dừng" : "Phát bài học"}
@@ -1863,7 +1888,7 @@ function Reader({ document }: { document: Document }) {
                   </Chip>
                 ))}
               </View>
-              <Text style={{ opacity: 0.65 }}>
+              <Text variant="bodyMedium" style={{ color: t.colors.onSurfaceVariant }}>
                 Tiếp tục sẽ đọc lại từ đầu đoạn hiện tại. Giữ ứng dụng mở khi
                 nghe.
               </Text>
@@ -2060,7 +2085,7 @@ function Reader({ document }: { document: Document }) {
             <Button onPress={() => setCommunityDialog(false)}>Đóng</Button>
             {document.isPublic ? (
               <Button
-                textColor="#DC2626"
+                textColor={t.colors.error}
                 onPress={async () => {
                   await update(setDocumentPublic(document, false));
                   await refreshPublicDocuments();
@@ -2177,6 +2202,7 @@ function Reader({ document }: { document: Document }) {
                   ...document,
                   status: "ready",
                   blocks: newBlocks,
+                  version: document.version + 1,
                 });
                 setAddTextModal(false);
                 setManualText("");

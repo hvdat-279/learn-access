@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 import { useLocalSearchParams, router } from "expo-router";
-import { Button, TextInput } from "react-native-paper";
-import { Screen, Heading, Notice } from "../ui/components";
+import { TextInput } from "react-native-paper";
+import { Screen, Heading, Notice, ActionButton } from "../ui/components";
 import { requireBackend } from "../data/supabase";
 export default function Callback() {
   const { code } = useLocalSearchParams<{ code?: string }>();
@@ -14,20 +14,25 @@ export default function Callback() {
   const [ready, setReady] = useState(false);
   useEffect(() => {
     if (!code) return;
-    void requireBackend()
-      .auth.exchangeCodeForSession(code)
-      .then(({ error }) => {
-        setMessage(
-          error
-            ? error.message
-            : "Đã xác nhận. Bạn có thể đặt mật khẩu mới hoặc vào thư viện.",
-        );
-        setReady(!error);
-      });
+    let active = true;
+    async function confirm(confirmationCode: string) {
+      try {
+        const { error } = await requireBackend().auth.exchangeCodeForSession(confirmationCode);
+        if (error) throw error;
+        if (active) {
+          setMessage("Đã xác nhận. Bạn có thể đặt mật khẩu mới hoặc vào thư viện.");
+          setReady(true);
+        }
+      } catch (error) {
+        if (active) setMessage(error instanceof Error ? error.message : "Không xác nhận được liên kết.");
+      }
+    }
+    void confirm(code);
+    return () => { active = false; };
   }, [code]);
   return (
-    <Screen>
-      <Heading title="Xác nhận tài khoản" />
+    <Screen narrow>
+      <Heading back title="Xác nhận tài khoản" />
       <Notice text={message} />
       {ready && (
         <>
@@ -35,10 +40,11 @@ export default function Callback() {
             mode="outlined"
             label="Mật khẩu mới"
             secureTextEntry
+            autoComplete="new-password"
             value={password}
             onChangeText={setPassword}
           />
-          <Button
+          <ActionButton
             disabled={password.length < 8}
             mode="contained"
             onPress={async () => {
@@ -50,10 +56,10 @@ export default function Callback() {
             }}
           >
             Cập nhật mật khẩu
-          </Button>
-          <Button onPress={() => router.replace("/profile")}>
+          </ActionButton>
+          <ActionButton onPress={() => router.replace("/profile")}>
             Vào ứng dụng
-          </Button>
+          </ActionButton>
         </>
       )}
     </Screen>

@@ -29,6 +29,7 @@ import {
   refreshDocuments,
 } from "../../ui/provider";
 import { repository, preference } from "../../data/repository";
+import { SAMPLE_COMMUNITY_DOCUMENTS } from "../../data/communityData";
 import type { Document } from "../../domain/model";
 
 export default function Community() {
@@ -40,6 +41,7 @@ export default function Community() {
   const { data: myDocuments = [] } = useDocuments();
   const [search, setSearch] = useState("");
   const [selectedFolder, setSelectedFolder] = useState<string>("all");
+  const [actionError, setActionError] = useState("");
   const [savingId, setSavingId] = useState<string | null>(null);
   const [likedIds, setLikedIds] = useState<Record<string, boolean>>(() => {
     try {
@@ -81,15 +83,20 @@ export default function Community() {
       return;
     }
 
+    setActionError("");
     const isCurrentlyLiked = Boolean(likedIds[id]);
     const nextLiked = { ...likedIds, [id]: !isCurrentlyLiked };
-    setLikedIds(nextLiked);
     try {
       preference.set("community_liked_docs", JSON.stringify(nextLiked));
-    } catch {}
-
-    await repository.toggleLike(id, !isCurrentlyLiked);
-    await refreshPublicDocuments();
+      await repository.toggleLike(id, !isCurrentlyLiked);
+      setLikedIds(nextLiked);
+      await refreshPublicDocuments();
+    } catch {
+      try {
+        preference.set("community_liked_docs", JSON.stringify(likedIds));
+      } catch {}
+      setActionError("Không lưu được lượt thích. Hãy thử lại.");
+    }
   }
 
   async function handleClone(doc: Document) {
@@ -113,66 +120,27 @@ export default function Community() {
     }
 
     setSavingId(doc.id);
+    setActionError("");
     try {
       await repository.cloneToMyLibrary(doc, ownerId);
       await refreshDocuments();
     } catch {
-      // Bỏ qua lỗi hoặc lưu thất bại không hiện thông báo rác
+      setActionError("Không lưu được bản sao vào thư viện. Hãy thử lại.");
     } finally {
       setSavingId(null);
     }
   }
 
   return (
-    <Screen>
+    <Screen tab>
       <Heading
         title="Cộng đồng học tập"
-        subtitle="Kho tài liệu số hóa, tóm tắt và câu hỏi ôn thi do sinh viên chia sẻ."
+        subtitle="Tìm tài liệu và bộ câu hỏi do sinh viên chia sẻ."
       />
 
-      {/* Banner nhắc nhở nếu đang ở chế độ Khách */}
-      {isGuest && (
-        <View
-          style={{
-            backgroundColor: t.colors.surface,
-            padding: 14,
-            borderRadius: 16,
-            flexDirection: "row",
-            alignItems: "center",
-            justifyContent: "space-between",
-            gap: 10,
-            borderWidth: 1,
-            borderColor: t.colors.outlineVariant,
-          }}
-        >
-          <View style={{ flex: 1, gap: 2 }}>
-            <Text variant="titleSmall" style={{ fontWeight: "700" }}>
-              Bạn đang ở chế độ Khách
-            </Text>
-            <Text
-              variant="bodySmall"
-              style={{
-                color: t.colors.onSurfaceVariant,
-                lineHeight: 18,
-              }}
-            >
-              Đọc tự do · Đăng nhập để thả tim và lưu bài
-            </Text>
-          </View>
-          <Button
-            mode="contained-tonal"
-            compact
-            icon="login"
-            onPress={() => router.push("/auth")}
-            style={{ borderRadius: 10 }}
-          >
-            Đăng nhập
-          </Button>
-        </View>
-      )}
-
       <Searchbar
-        placeholder="Tìm môn học, tác giả, tài liệu…"
+        accessibilityLabel="Tìm trong cộng đồng"
+        placeholder="Tìm tài liệu hoặc tác giả…"
         value={search}
         onChangeText={setSearch}
         elevation={0}
@@ -188,7 +156,7 @@ export default function Community() {
       <ScrollView
         horizontal
         showsHorizontalScrollIndicator={false}
-        contentContainerStyle={{ gap: 8, paddingVertical: 2 }}
+        contentContainerStyle={{ gap: 8, paddingVertical: 4 }}
       >
         <Chip
           selected={selectedFolder === "all" && !likedFilter}
@@ -220,6 +188,48 @@ export default function Community() {
         ))}
       </ScrollView>
 
+      {/* Banner nhắc nhở nếu đang ở chế độ Khách */}
+      {isGuest && (
+        <View
+          style={{
+            backgroundColor: t.colors.surface,
+            padding: 12,
+            borderRadius: 16,
+            flexDirection: "row",
+            alignItems: "center",
+            justifyContent: "space-between",
+            gap: 8,
+            borderWidth: 1,
+            borderColor: t.colors.outlineVariant,
+          }}
+        >
+          <View style={{ flex: 1, gap: 2 }}>
+            <Text variant="titleSmall" style={{ fontWeight: "700" }}>
+              Lưu tài liệu vào thư viện
+            </Text>
+            <Text
+              variant="bodySmall"
+              style={{
+                color: t.colors.onSurfaceVariant,
+                lineHeight: 18,
+              }}
+            >
+              Đăng nhập để lưu hoặc thả tim.
+            </Text>
+          </View>
+          <Button
+            mode="contained-tonal"
+            compact
+            contentStyle={{ minHeight: 48 }}
+            icon="login"
+            onPress={() => router.push("/auth")}
+            style={{ borderRadius: 10 }}
+          >
+            Đăng nhập
+          </Button>
+        </View>
+      )}
+
       <View
         style={{
           flexDirection: "row",
@@ -232,6 +242,7 @@ export default function Community() {
         </Text>
       </View>
 
+      {actionError && <Notice error text={actionError} />}
       {isLoading ? (
         <Loading />
       ) : error ? (
@@ -239,7 +250,8 @@ export default function Community() {
       ) : filtered.length ? (
         filtered.map((d) => {
           const isLiked = Boolean(likedIds[d.id]);
-          const displayLikes = (d.likes ?? 0) + (isLiked ? 1 : 0);
+          const isSample = SAMPLE_COMMUNITY_DOCUMENTS.some((sample) => sample.id === d.id);
+          const displayLikes = (d.likes ?? 0) + Number(isSample && isLiked);
           const isSaved = myDocuments.some(
             (m) =>
               !m.deleted &&
@@ -356,7 +368,7 @@ export default function Community() {
                       mode="text"
                       compact
                       icon={isLiked ? "heart" : "heart-outline"}
-                      textColor={isLiked ? "#E11D48" : undefined}
+                      textColor={isLiked ? t.colors.primary : undefined}
                       onPress={() => handleLike(d.id)}
                     >
                       {displayLikes} {isLiked ? "Đã thích" : "Thích"}
@@ -380,7 +392,7 @@ export default function Community() {
                     style={{ width: "100%", borderRadius: 14 }}
                     contentStyle={{ height: 42 }}
                   >
-                    {isSaved ? "Đã lưu vào Thư viện" : "Lưu về Thư viện để học offline"}
+                    {isSaved ? "Đã lưu vào Thư viện" : "Lưu vào thư viện"}
                   </Button>
                 </View>
               </View>

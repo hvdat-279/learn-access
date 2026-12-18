@@ -4,6 +4,7 @@ import {
   Text,
   useTheme,
   Button,
+  type ButtonProps,
   Icon,
   Chip,
   ActivityIndicator,
@@ -17,31 +18,39 @@ import type { Document } from "../domain/model";
 export function Screen({
   children,
   scroll = true,
+  tab = false,
+  narrow = false,
 }: {
   children: React.ReactNode;
   scroll?: boolean;
+  tab?: boolean;
+  narrow?: boolean;
 }) {
   const theme = useTheme();
   return (
     <SafeAreaView
-      edges={["top", "left", "right", "bottom"]}
+      edges={tab ? ["top", "left", "right"] : ["top", "left", "right", "bottom"]}
       style={{ flex: 1, backgroundColor: theme.colors.background }}
     >
       {scroll ? (
         <ScrollView
-          contentContainerStyle={styles.screen}
+          contentContainerStyle={[styles.screen, narrow && styles.narrow]}
           keyboardShouldPersistTaps="handled"
           showsVerticalScrollIndicator={false}
         >
           {children}
         </ScrollView>
       ) : (
-        <View style={{ flex: 1, paddingHorizontal: 18, paddingTop: 8 }}>
+        <View style={[styles.screen, styles.fixedScreen]}>
           {children}
         </View>
       )}
     </SafeAreaView>
   );
+}
+
+export function ActionButton({ contentStyle, ...props }: ButtonProps) {
+  return <Button {...props} contentStyle={[contentStyle, styles.actionTarget]} />;
 }
 
 // ─── Heading ─────────────────────────────────────────────────────────────────
@@ -56,7 +65,7 @@ export function Heading({
 }) {
   const t = useTheme();
   return (
-    <View style={{ gap: 6, marginBottom: 4 }}>
+    <View style={{ gap: 8 }}>
       {back && (
         <Pressable
           onPress={() =>
@@ -67,7 +76,8 @@ export function Heading({
             alignItems: "center",
             gap: 6,
             alignSelf: "flex-start",
-            paddingVertical: 6,
+            minHeight: 48,
+            paddingVertical: 8,
             paddingHorizontal: 10,
             marginLeft: -4,
             borderRadius: 10,
@@ -87,7 +97,8 @@ export function Heading({
       )}
       <Text
         variant="headlineMedium"
-        style={{ fontWeight: "800", letterSpacing: -0.4 }}
+        accessibilityRole="header"
+        style={{ fontWeight: "700", letterSpacing: -0.4 }}
       >
         {title}
       </Text>
@@ -97,7 +108,6 @@ export function Heading({
           style={{
             color: t.colors.onSurfaceVariant,
             lineHeight: 23,
-            marginTop: 2,
           }}
         >
           {subtitle}
@@ -151,7 +161,7 @@ export function Empty({
   const theme = useTheme();
   return (
     <Panel>
-      <View style={{ alignItems: "center", gap: 14, paddingVertical: 28 }}>
+      <View style={{ alignItems: "center", gap: 16, paddingVertical: 24 }}>
         <View
           style={[
             styles.iconBox,
@@ -186,15 +196,14 @@ export function Empty({
           {description}
         </Text>
         {action && (
-          <Button
+          <ActionButton
             mode="contained"
             icon="plus"
             onPress={action}
-            contentStyle={{ height: 46 }}
             style={{ borderRadius: 14, marginTop: 4 }}
           >
             {label}
-          </Button>
+          </ActionButton>
         )}
       </View>
     </Panel>
@@ -214,9 +223,9 @@ export function Notice({
     <View
       style={{
         flexDirection: "row",
-        gap: 10,
-        padding: 14,
-        borderRadius: 14,
+        gap: 12,
+        padding: 16,
+        borderRadius: 16,
         backgroundColor: error
           ? t.colors.errorContainer
           : t.colors.surfaceVariant,
@@ -315,7 +324,7 @@ export function GuestBanner() {
           fontSize: 13,
         }}
       >
-        Đăng nhập để bật AI tóm tắt, tạo đề Quiz và đồng bộ giữa các thiết bị.
+        Đăng nhập để tóm tắt bằng AI và đồng bộ giữa các thiết bị.
       </Text>
       <Button
         mode="contained-tonal"
@@ -564,17 +573,21 @@ export function StatusChip({
 // ─── Styles ───────────────────────────────────────────────────────────────────
 export const styles = StyleSheet.create({
   screen: {
-    padding: 20,
-    paddingBottom: 40,
+    paddingHorizontal: 16,
+    paddingTop: 16,
+    paddingBottom: 24,
     gap: 16,
     width: "100%",
-    maxWidth: 760,
+    maxWidth: 720,
     alignSelf: "center",
   },
+  narrow: { maxWidth: 480 },
+  fixedScreen: { flex: 1, paddingTop: 8, paddingBottom: 0, gap: 0 },
+  actionTarget: { minHeight: 48 },
   panel: {
-    padding: 18,
-    borderRadius: 20,
-    gap: 14,
+    padding: 16,
+    borderRadius: 16,
+    gap: 12,
     borderWidth: 1,
   },
   cardShadow: {
@@ -587,13 +600,13 @@ export const styles = StyleSheet.create({
   iconBox: {
     width: 48,
     height: 48,
-    borderRadius: 14,
+    borderRadius: 12,
     alignItems: "center",
     justifyContent: "center",
   },
   chipRow: {
     flexDirection: "row",
-    gap: 6,
+    gap: 8,
     flexWrap: "wrap",
     alignItems: "center",
   },

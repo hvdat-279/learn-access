@@ -45,7 +45,10 @@ export default function Auth() {
       setMessage("Kiểm tra email để đặt lại mật khẩu.");
       return;
     }
-    if (password.length < 8) throw new Error("Mật khẩu cần ít nhất 8 ký tự.");
+    if (!password) throw new Error("Hãy nhập mật khẩu.");
+    if (mode === "signup" && password.length < 8) {
+      throw new Error("Mật khẩu mới cần ít nhất 8 ký tự.");
+    }
     const result =
       mode === "login"
         ? await client.auth.signInWithPassword({
@@ -65,11 +68,11 @@ export default function Auth() {
       );
   }
   return (
-    <Screen>
+    <Screen narrow>
       <Heading
         back
-        title="Chào mừng bạn"
-        subtitle="Mang thư viện theo bạn, trên mọi thiết bị."
+        title="Tài khoản LearnAccess"
+        subtitle="Đăng nhập để đồng bộ thư viện và sử dụng AI."
       />
       <Panel accent>
         <View style={{ flexDirection: "row", alignItems: "center", gap: 12 }}>
@@ -113,6 +116,8 @@ export default function Auth() {
           label="Email"
           mode="outlined"
           keyboardType="email-address"
+          autoComplete="email"
+          autoCorrect={false}
           autoCapitalize="none"
           outlineStyle={{ borderRadius: 14 }}
           value={email}
@@ -123,6 +128,7 @@ export default function Auth() {
             label="Mật khẩu"
             mode="outlined"
             secureTextEntry
+            autoComplete={mode === "signup" ? "new-password" : "current-password"}
             outlineStyle={{ borderRadius: 14 }}
             value={password}
             onChangeText={setPassword}
@@ -132,7 +138,7 @@ export default function Auth() {
           mode="contained"
           loading={busy}
           disabled={busy || !configured}
-          contentStyle={{ height: 46 }}
+          contentStyle={{ minHeight: 48 }}
           style={{ borderRadius: 14 }}
           onPress={() => perform(submit)}
         >
@@ -144,6 +150,7 @@ export default function Auth() {
         </Button>
         <Button
           compact
+          contentStyle={{ minHeight: 48 }}
           onPress={() => setMode(mode === "reset" ? "login" : "reset")}
         >
           {mode === "reset" ? "Quay lại đăng nhập" : "Quên mật khẩu?"}
@@ -159,7 +166,7 @@ export default function Auth() {
           icon="google"
           mode="outlined"
           disabled={busy || !configured}
-          contentStyle={{ height: 46 }}
+          contentStyle={{ minHeight: 48 }}
           style={{ borderRadius: 14 }}
           onPress={() =>
             perform(async () => {

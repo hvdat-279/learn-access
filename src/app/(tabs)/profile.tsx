@@ -17,7 +17,8 @@ import { useAuth, refreshDocuments, queryClient } from "../../ui/provider";
 import { useSettings } from "../../ui/store";
 import { supabase } from "../../data/supabase";
 import { sync, pendingCount } from "../../data/sync";
-import { repository } from "../../data/repository";
+import { worksheetDraftKey } from "../../domain/worksheet";
+import { preference, repository } from "../../data/repository";
 import * as Crypto from "expo-crypto";
 export default function Profile() {
   const t = useTheme();
@@ -26,6 +27,7 @@ export default function Profile() {
   const [voices, setVoices] = useState<Speech.Voice[]>([]);
   const [displayName, setDisplayName] = useState("");
   const [message, setMessage] = useState("");
+  const [hasError, setHasError] = useState(false);
   const [busy, setBusy] = useState(false);
   const pending = pendingCount(ownerId);
   useEffect(() => {
@@ -45,26 +47,28 @@ export default function Profile() {
   async function task(action: () => Promise<void>) {
     setBusy(true);
     setMessage("");
+    setHasError(false);
     try {
       await action();
     } catch (e) {
+      setHasError(true);
       setMessage(e instanceof Error ? e.message : String(e));
     } finally {
       setBusy(false);
     }
   }
   return (
-    <Screen>
+    <Screen tab>
       <Heading
         title="Góc học tập"
         subtitle="Điều chỉnh để việc học dễ chịu hơn."
       />
       <Panel accent>
-        <View style={{ flexDirection: "row", alignItems: "center", gap: 14 }}>
+        <View style={{ flexDirection: "row", alignItems: "center", gap: 12 }}>
           <View
             style={{
-              width: 52,
-              height: 52,
+              width: 48,
+              height: 48,
               borderRadius: 16,
               backgroundColor: t.colors.surfaceVariant,
               alignItems: "center",
@@ -77,7 +81,7 @@ export default function Profile() {
             <Text variant="titleMedium" style={{ fontWeight: "700" }}>
               {email || "Thư viện trên thiết bị"}
             </Text>
-            <Text variant="bodySmall" style={{ opacity: 0.6, lineHeight: 18 }}>
+            <Text variant="bodySmall" style={{ color: t.colors.onSurfaceVariant, lineHeight: 18 }}>
               {ownerId === "local"
                 ? "Chế độ Khách · Dữ liệu cục bộ"
                 : "Tài khoản đã kết nối đám mây"}
@@ -149,6 +153,12 @@ export default function Profile() {
                         remotePath: undefined,
                       })),
                     };
+                    for (const [index, page] of d.pages.entries()) {
+                      const draft = preference.get(worksheetDraftKey(d.ownerId, d.id, page.id));
+                      if (draft) {
+                        preference.set(worksheetDraftKey(ownerId, copy.id, copy.pages[index].id), draft);
+                      }
+                    }
                     await repository.save(copy);
                     await repository.save({ ...d, deleted: true }, false);
                   }
@@ -189,7 +199,7 @@ export default function Profile() {
             onValueChange={(dark) => settings.change({ dark })}
           />
         </View>
-        <Text variant="labelMedium" style={{ opacity: 0.6, marginTop: 4 }}>Cỡ chữ</Text>
+        <Text variant="labelMedium" style={{ color: t.colors.onSurfaceVariant, marginTop: 4 }}>Cỡ chữ</Text>
         <View style={{ flexDirection: "row", gap: 8, flexWrap: "wrap" }}>
           {[16, 18, 22, 26, 32].map((fontSize) => (
             <Chip
@@ -202,8 +212,8 @@ export default function Profile() {
             </Chip>
           ))}
         </View>
-        <Text variant="labelMedium" style={{ opacity: 0.6 }}>Giãn dòng</Text>
-        <View style={{ flexDirection: "row", gap: 8 }}>
+        <Text variant="labelMedium" style={{ color: t.colors.onSurfaceVariant }}>Giãn dòng</Text>
+        <View style={{ flexDirection: "row", gap: 8, flexWrap: "wrap" }}>
           {[1.4, 1.7, 2].map((lineHeight) => (
             <Chip
               key={lineHeight}
@@ -297,10 +307,10 @@ export default function Profile() {
           lặng nếu không có âm thanh.
         </Text>
       </Panel>
-      {!!message && <Notice text={message} />}
+      {!!message && <Notice error={hasError} text={message} />}
       {ownerId !== "local" && (
         <Button
-          textColor="#B3261E"
+          textColor={t.colors.error}
           disabled={busy}
           onPress={() =>
             task(async () => {

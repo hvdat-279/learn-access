@@ -36,7 +36,6 @@ Ví dụ trên chỉ mô tả định dạng, không phải kết quả chạy m
 
 ```bash
 python3 research/ocr/evaluate.py research/ocr/data/test.jsonl research/ocr/results/baseline.jsonl
-python3 -m unittest discover -s research/ocr -p 'test_*.py'
 ```
 
 CER/WER được tính từ tổng lỗi chia tổng ký tự/từ tham chiếu; chuẩn hóa Unicode NFC

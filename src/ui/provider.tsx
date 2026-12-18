@@ -152,6 +152,7 @@ export function Provider({ children }: { children: React.ReactNode }) {
       ...base.colors,
       // Bảng màu hài hòa: Xanh học thuật dịu (Calm Blue) + Xám đá trung tính (Cool Slate)
       primary: dark ? "#60A5FA" : "#2463EB",
+      onPrimary: dark ? "#0B1B32" : "#FFFFFF",
       primaryContainer: dark ? "#1E3A5F" : "#E8F0FE",
       onPrimaryContainer: dark ? "#DBEAFE" : "#173B8A",
       secondary: dark ? "#94A3B8" : "#475569",
@@ -164,7 +165,7 @@ export function Provider({ children }: { children: React.ReactNode }) {
       surface: dark ? "#171E2C" : "#FFFFFF",
       surfaceVariant: dark ? "#20293A" : "#EDF2F7",
       onSurface: dark ? "#F1F5F9" : "#0F172A",
-      onSurfaceVariant: dark ? "#94A3B8" : "#64748B",
+      onSurfaceVariant: dark ? "#A8B6CA" : "#475569",
       outline: dark ? "#334155" : "#CBD5E1",
       outlineVariant: dark ? "#253042" : "#E2E8F0",
       elevation: {

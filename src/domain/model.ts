@@ -183,6 +183,19 @@ export function reviewBlock(document: Document, id: string): Document {
   };
 }
 
+export function replaceDocumentPages(document: Document, pages: Page[]): Document {
+  const newPositions = new Map(pages.map((page, index) => [page.id, index + 1]));
+  const blocks = document.blocks.flatMap((block) => {
+    const oldPage = document.pages[block.page - 1];
+    const page = oldPage && newPositions.get(oldPage.id);
+    return page ? [{ ...block, page }] : [];
+  }).sort((a, b) => a.page - b.page);
+  const changed = blocks.length !== document.blocks.length ||
+    blocks.some((block, index) => block.id !== document.blocks[index].id ||
+      block.page !== document.blocks[index].page);
+  return { ...document, pages, blocks, version: document.version + Number(changed) };
+}
+
 export function setBlockHighlight(
   document: Document,
   id: string,
@@ -282,7 +295,7 @@ export function applySummary(
     ai: {
       version,
       summary,
-      flashcards: flashcards.length > 0 ? flashcards : document.ai?.flashcards,
+      flashcards,
       quiz: document.ai?.version === version ? document.ai.quiz : undefined,
       explanations:
         document.ai?.version === version ? document.ai.explanations : {},
@@ -294,7 +307,9 @@ export function applyQuiz(document: Document, quiz: QuizQuestion[]): Document {
   return {
     ...document,
     ai: {
-      ...(document.ai ?? { version: document.version, explanations: {} }),
+      ...(document.ai?.version === document.version
+        ? document.ai
+        : { version: document.version, explanations: {} }),
       quiz,
     },
   };
@@ -307,7 +322,9 @@ export function applyFlashcards(
   return {
     ...document,
     ai: {
-      ...(document.ai ?? { version: document.version, explanations: {} }),
+      ...(document.ai?.version === document.version
+        ? document.ai
+        : { version: document.version, explanations: {} }),
       flashcards,
     },
   };

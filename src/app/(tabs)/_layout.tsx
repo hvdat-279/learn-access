@@ -30,7 +30,7 @@ const TAB_META: Record<
 
 function BottomMenu({ state, emitter, navigateToTab, insets }: BottomTabBarProps) {
   const t = useTheme();
-  const bottomPad = Math.max(insets.bottom, 10);
+  const bottomPad = Math.max(insets.bottom, 8);
   const visibleRoutes = state.routes.filter((r) => Boolean(TAB_META[r.name]));
 
   return (
@@ -71,7 +71,8 @@ function BottomMenu({ state, emitter, navigateToTab, insets }: BottomTabBarProps
               flex: 1,
               alignItems: "center",
               justifyContent: "center",
-              paddingTop: 10,
+              minHeight: 56,
+              paddingTop: 8,
               paddingBottom: 4,
               gap: 4,
               opacity: pressed ? 0.7 : 1,
@@ -82,20 +83,20 @@ function BottomMenu({ state, emitter, navigateToTab, insets }: BottomTabBarProps
                 position: "absolute",
                 top: 0,
                 width: 28,
-                height: 2.5,
+                height: 2,
                 borderRadius: 2,
                 backgroundColor: focused ? t.colors.primary : "transparent",
               }}
             />
             <Icon
               source={focused ? meta.activeIcon : meta.icon}
-              size={23}
+              size={24}
               color={color}
             />
             <Text
               numberOfLines={1}
               style={{
-                fontSize: 11,
+                fontSize: 12,
                 fontWeight: focused ? "700" : "500",
                 color,
                 letterSpacing: 0.1,

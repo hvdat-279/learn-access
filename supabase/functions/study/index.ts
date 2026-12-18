@@ -87,7 +87,7 @@ Deno.serve(async (req) => {
     const apiKey = Deno.env.get("GEMINI_API_KEY");
     const model = Deno.env.get("GEMINI_MODEL") || "gemini-3.5-flash";
     if (!apiKey)
-      return response({ error: "Dịch vụ AI chưa được cấu hình." }, 503);
+      return response({ error: "Dịch vụ AI chưa được cấu hình." }, 424);
     const hash = Array.from(
       new Uint8Array(
         await crypto.subtle.digest(
@@ -192,7 +192,9 @@ Deno.serve(async (req) => {
             : upstream.status === 429
               ? "Gemini đã hết quota. Hãy thử lại sau."
               : "Dịch vụ Gemini đang lỗi. Hãy thử lại sau.";
-      return response({ error: message }, 502);
+      const status =
+        upstream.status === 429 ? 429 : upstream.status >= 500 ? 502 : 424;
+      return response({ error: message }, status);
     }
     const text = generated.candidates?.[0]?.content?.parts
       ?.map((p: { text?: string }) => p.text ?? "")
@@ -223,6 +225,9 @@ Deno.serve(async (req) => {
       return response({ error: "Chưa lưu được kết quả. Hãy thử lại." }, 503);
     return response(result);
   } catch (error) {
+    if (error instanceof Error && error.name === "TimeoutError") {
+      return response({ error: "Gemini mất quá lâu để xử lý. Hãy thử chọn ít trang hơn." }, 408);
+    }
     console.error(
       "study failed",
       error instanceof Error ? error.name : "Unknown",

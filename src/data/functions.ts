@@ -1,4 +1,5 @@
 import {
+  AuthRetryableFetchError,
   FunctionsFetchError,
   FunctionsHttpError,
   FunctionsRelayError,
@@ -101,8 +102,12 @@ export async function invokeAuthenticated<T>(
   const client = requireBackend();
   const { data: sessionData, error: sessionError } =
     await client.auth.getSession();
-  if (sessionError || !sessionData.session)
-    throw new Error("Phiên đăng nhập đã hết hạn. Hãy đăng nhập lại.");
+  if (sessionError instanceof AuthRetryableFetchError) {
+    throw new Error("Không kết nối được tới Supabase. Hãy kiểm tra mạng rồi thử lại.");
+  }
+  if (sessionError || !sessionData.session) {
+    throw new Error("Hãy đăng nhập LearnAccess để sử dụng OCR hoặc AI qua mạng.");
+  }
 
   for (let attempt = 0; attempt < 2; attempt++) {
     const controller = new AbortController();

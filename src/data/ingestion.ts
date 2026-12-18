@@ -103,7 +103,7 @@ export async function recognizeDocument(
   signal: AbortSignal,
   onProgress: (doc: Document, index: number) => void,
 ): Promise<Document> {
-  if (document.status === "ready" && document.blocks.length > 0) {
+  if (document.pages.length === 0) {
     return document;
   }
   const originalText = document.blocks.map((b) => b.text).join("\n");

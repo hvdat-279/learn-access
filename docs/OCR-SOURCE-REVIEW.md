@@ -44,13 +44,11 @@
 npm run lint
 npm run typecheck
 npm test -- --watch=false
-python3 -m unittest discover -s research/ocr -p 'test_*.py'
-./node_modules/.bin/playwright test --config tests/e2e/playwright.config.ts
 ```
 
-Test trình duyệt dùng ảnh SVG giả lập và localStorage trong browser context riêng,
-không gọi dịch vụ AI và không đo độ chính xác OCR. Nó kiểm tra luồng citation → vùng
-ảnh → sửa → lưu → cảnh báo AI cũ → mở lại. Web không thay cho kiểm thử native.
+Để kiểm tra trên trình duyệt, mở một tài liệu có dẫn nguồn rồi lần lượt mở vùng
+ảnh, sửa chữ, lưu và tải lại tài liệu. Sau khi sửa, kiểm tra thông báo bản tóm tắt
+cũ và trạng thái đã đối chiếu. Đo độ chính xác OCR trên ảnh thật ở bước nghiệm thu.
 
 ## Nghiệm thu còn cần trên Android/iPhone
 

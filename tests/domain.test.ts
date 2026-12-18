@@ -1,7 +1,13 @@
 import { test, expect } from "@jest/globals";
 import {
   applySummary,
+  applyQuiz,
   editBlock,
+  replaceDocumentPages,
+  setBlockHighlight,
+  setBlockNote,
+  setDocumentFolder,
+  setDocumentPublic,
   speechSegments,
   validateFile,
   type Document,
@@ -38,6 +44,35 @@ test("editing increments source version and leaves original text intact", () => 
 });
 test("no-op edits preserve source version", () =>
   expect(editBlock(doc, "b1", "Nội dung gốc")).toBe(doc));
+
+test("annotations, folders and visibility preserve the current summary", () => {
+  const summarized = applySummary(doc, doc.version, summary);
+  const edited = setDocumentPublic(
+    setDocumentFolder(setBlockNote(setBlockHighlight(summarized, "b1", "yellow"), "b1", "Ghi chú"), "Môn học"),
+    true,
+  );
+  expect(edited.version).toBe(doc.version);
+  expect(speechSegments(edited, "summary")).toEqual(speechSegments(summarized, "summary"));
+});
+
+test("moving and replacing pages keeps recognized text attached to its original page", () => {
+  const first = { id: "p1", uri: "first", status: "done" as const };
+  const second = { id: "p2", uri: "second", status: "pending" as const };
+  const moved = replaceDocumentPages({ ...doc, pages: [first, second] }, [second, first]);
+  expect(moved.blocks[0]).toMatchObject({ id: "b1", page: 2 });
+  expect(moved.version).toBe(doc.version + 1);
+  expect(replaceDocumentPages(moved, [second, { ...first, id: "retake" }]).blocks).toEqual([]);
+});
+
+test("creating a quiz after editing drops stale AI data", () => {
+  const summarized = applySummary(doc, doc.version, summary);
+  const edited = editBlock(summarized, "b1", "Văn bản mới");
+  expect(applyQuiz(edited, []).ai).toEqual({
+    version: edited.version,
+    explanations: {},
+    quiz: [],
+  });
+});
 test("rejects blank edits and unknown blocks", () => {
   expect(() => editBlock(doc, "b1", "  ")).toThrow();
   expect(() => editBlock(doc, "missing", "abc")).toThrow();

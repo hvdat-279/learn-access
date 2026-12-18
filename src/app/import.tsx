@@ -19,7 +19,7 @@ import { Screen, Heading, Panel, Notice } from "../ui/components";
 import { useAuth, refreshDocuments } from "../ui/provider";
 import { prepare, recognizeDocument } from "../data/ingestion";
 import { repository, createDocument } from "../data/repository";
-import type { Document } from "../domain/model";
+import { MAX_PAGES, replaceDocumentPages, validateFile, type Document } from "../domain/model";
 
 function ImportOption({
   icon,
@@ -62,7 +62,7 @@ function ImportOption({
         flexDirection: "row",
         alignItems: "center",
         gap: 14,
-        padding: 14,
+        padding: 16,
         borderRadius: 16,
         backgroundColor: t.colors.surfaceVariant,
         borderWidth: 1,
@@ -72,8 +72,8 @@ function ImportOption({
     >
       <View
         style={{
-          width: 46,
-          height: 46,
+          width: 48,
+          height: 48,
           borderRadius: 14,
           backgroundColor: palette.bg,
           alignItems: "center",
@@ -103,9 +103,11 @@ function ImportOption({
 }
 
 export default function Import() {
+  const t = useTheme();
   const { ownerId } = useAuth();
   const [document, setDocument] = useState<Document>();
   const [busy, setBusy] = useState(false);
+  const [recognizing, setRecognizing] = useState(false);
   const [error, setError] = useState("");
   const [progress, setProgress] = useState(0);
   const [manual, setManual] = useState(false);
@@ -203,13 +205,22 @@ export default function Import() {
             });
 
       if (!result.canceled && result.assets.length > 0) {
+        if (document.pages.length + result.assets.length > MAX_PAGES) {
+          throw new Error(`Mỗi tài liệu chỉ có tối đa ${MAX_PAGES} trang.`);
+        }
+        for (const asset of result.assets) {
+          validateFile(asset.fileSize ?? new File(asset.uri).size);
+        }
         const newPages = [];
         const dir = new Directory(Paths.document, ownerId, document.id);
         dir.create({ intermediates: true, idempotent: true });
         for (const asset of result.assets) {
           const pageId = Crypto.randomUUID();
           const target = new File(dir, pageId + ".jpg");
-          await new File(asset.uri).copy(target);
+          const image = await manipulateAsync(asset.uri, [{ resize: { width: 1024 } }], {
+            compress: 0.55, format: SaveFormat.JPEG,
+          });
+          await new File(image.uri).move(target);
           newPages.push({ id: pageId, uri: target.uri, status: "pending" as const });
         }
         setDocument({
@@ -227,18 +238,24 @@ export default function Import() {
   async function recognize() {
     if (!document) return;
     setBusy(true);
+    setRecognizing(true);
     setError("");
-    abort.current = new AbortController();
+    const controller = new AbortController();
+    abort.current = controller;
+    setProgress(0);
     try {
       const done = await recognizeDocument(
         document,
-        abort.current.signal,
+        controller.signal,
         (d, p) => {
           setDocument(d);
           setProgress(p / document.pages.length);
         },
       );
       setDocument(done);
+
+      await refreshDocuments();
+      if (controller.signal.aborted) return;
 
       if (!done.blocks.length) {
         const firstError = done.pages.find((p) => p.error)?.error;
@@ -249,10 +266,30 @@ export default function Import() {
         return;
       }
 
-      await refreshDocuments();
+      if (done.pages.some((page) => page.status !== "done")) {
+        setError("Một số trang chưa nhận diện được. Bạn có thể thử lại hoặc lưu tài liệu với kết quả hiện có.");
+        return;
+      }
       router.replace(`/document/${done.id}`);
     } catch (e) {
       setError(String(e));
+    } finally {
+      abort.current = null;
+      setRecognizing(false);
+      setBusy(false);
+    }
+  }
+
+  async function savePages() {
+    if (!document || busy) return;
+    setBusy(true);
+    setError("");
+    try {
+      await repository.save({ ...document, title: document.title.trim(), status: "review" });
+      await refreshDocuments();
+      router.replace(`/document/${document.id}`);
+    } catch {
+      setError("Không lưu được tài liệu. Hãy thử lại.");
     } finally {
       setBusy(false);
     }
@@ -288,8 +325,8 @@ export default function Import() {
     <Screen>
       <Heading
         back
-        title="Thêm tài liệu mới"
-        subtitle="Một trang sách hôm nay, một ý tưởng cho ngày mai."
+        title="Thêm tài liệu"
+        subtitle="Chụp trang giấy, chọn tệp hoặc dán văn bản."
       />
       {!document && (
         <>
@@ -299,7 +336,7 @@ export default function Import() {
             </Text>
             <ImportOption
               icon="camera-outline"
-              title="Chụp tài liệu bằng Camera"
+              title="Chụp trang giấy"
               subtitle="Chụp trang sách, bảng viết hoặc phiếu bài tập"
               tone="primary"
               disabled={busy}
@@ -307,7 +344,7 @@ export default function Import() {
             />
             <ImportOption
               icon="image-multiple-outline"
-              title="Chọn ảnh từ thư viện"
+              title="Chọn ảnh"
               subtitle="Tối đa 5 ảnh rõ nét trong một lượt quét OCR"
               tone="tertiary"
               disabled={busy}
@@ -315,7 +352,7 @@ export default function Import() {
             />
             <ImportOption
               icon="file-document-outline"
-              title="Nhập tệp tài liệu"
+              title="Chọn tệp"
               subtitle="PDF tối đa 20 MB; hỗ trợ Word, TXT, Markdown và CSV"
               tone="secondary"
               disabled={busy}
@@ -326,7 +363,7 @@ export default function Import() {
             mode={manual ? "contained-tonal" : "outlined"}
             disabled={busy}
             icon="text"
-            contentStyle={{ height: 46 }}
+            contentStyle={{ minHeight: 48 }}
             style={{ borderRadius: 14 }}
             onPress={() => setManual(!manual)}
           >
@@ -348,7 +385,7 @@ export default function Import() {
           <Button
             mode="contained"
             icon="content-save-outline"
-            contentStyle={{ height: 46 }}
+            contentStyle={{ minHeight: 48 }}
             style={{ borderRadius: 14 }}
             disabled={busy || !text.trim()}
             onPress={saveManual}
@@ -386,7 +423,7 @@ export default function Import() {
                       pages[index],
                       pages[index - 1],
                     ];
-                    setDocument({ ...document, pages });
+                    setDocument(replaceDocumentPages(document, pages));
                   }}
                 />
                 <IconButton
@@ -406,14 +443,11 @@ export default function Import() {
                         pageId + ".jpg",
                       );
                       await new File(image.uri).move(dest);
-                      setDocument({
-                        ...document,
-                        pages: document.pages.map((p) =>
-                          p.id === page.id
-                            ? { ...p, uri: dest.uri, id: pageId }
-                            : p,
-                        ),
-                      });
+                      setDocument(replaceDocumentPages(document, document.pages.map((p) =>
+                        p.id === page.id
+                          ? { id: pageId, uri: dest.uri, status: "pending" }
+                          : p,
+                      )));
                     } catch (e) {
                       setError(String(e));
                     }
@@ -424,10 +458,7 @@ export default function Import() {
                   icon="delete-outline"
                   disabled={busy || document.pages.length === 1}
                   onPress={() =>
-                    setDocument({
-                      ...document,
-                      pages: document.pages.filter((p) => p.id !== page.id),
-                    })
+                    setDocument(replaceDocumentPages(document, document.pages.filter((p) => p.id !== page.id)))
                   }
                 />
               </View>
@@ -435,12 +466,13 @@ export default function Import() {
           ))}
 
           {/* Nút chụp thêm hoặc thêm ảnh từ máy */}
-          <View style={{ flexDirection: "row", gap: 10, marginVertical: 6 }}>
+          <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 8, marginVertical: 8 }}>
             <Button
               mode="outlined"
               icon="camera-plus-outline"
               disabled={busy}
-              style={{ flex: 1 }}
+              style={{ flexGrow: 1 }}
+              contentStyle={{ minHeight: 48 }}
               onPress={() => addMorePages("camera")}
             >
               Chụp thêm trang
@@ -449,7 +481,8 @@ export default function Import() {
               mode="outlined"
               icon="image-plus"
               disabled={busy}
-              style={{ flex: 1 }}
+              style={{ flexGrow: 1 }}
+              contentStyle={{ minHeight: 48 }}
               onPress={() => addMorePages("image")}
             >
               Thêm ảnh từ máy
@@ -464,20 +497,25 @@ export default function Import() {
           >
             Nhận diện văn bản (OCR)
           </Button>
+          <Button mode="outlined" icon="content-save-outline"
+            disabled={busy || !document.title.trim()} onPress={savePages}>
+            {document.blocks.length ? "Lưu với kết quả hiện có" : "Lưu ảnh để đọc hoặc điền phiếu"}
+          </Button>
         </>
       )}
       {busy && (
         <Panel>
           <Text>
-            {document
-              ? "Đang nhận diện từng trang…"
+            {recognizing ? "Đang nhận diện từng trang…"
               : "Đang chuẩn bị tài liệu…"}
           </Text>
-          <ProgressBar progress={progress} indeterminate={!document} />
-          {document && (
-            <Button onPress={() => abort.current?.abort()}>
-              Dừng sau trang hiện tại
-            </Button>
+          <ProgressBar progress={progress} indeterminate={!recognizing} />
+          {recognizing && (
+            <>
+              <Button onPress={() => abort.current?.abort()}>
+                Dừng nhận diện
+              </Button>
+            </>
           )}
         </Panel>
       )}

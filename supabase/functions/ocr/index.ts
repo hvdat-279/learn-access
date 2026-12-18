@@ -52,7 +52,7 @@ Deno.serve(async (req) => {
     const apiKey = Deno.env.get("GEMINI_API_KEY");
     const model = Deno.env.get("GEMINI_MODEL") || "gemini-3.5-flash";
     if (!apiKey)
-      return response({ error: "Dịch vụ AI chưa được cấu hình." }, 503);
+      return response({ error: "Dịch vụ AI chưa được cấu hình." }, 424);
 
     const hash = Array.from(
       new Uint8Array(
@@ -129,15 +129,17 @@ Deno.serve(async (req) => {
         upstream.status,
         generated?.error?.message ?? "Unknown Gemini error",
       );
-      return response(
-        {
-          error:
-            upstream.status === 429
-              ? "Gemini đã hết quota. Hãy thử lại sau."
-              : "Gemini chưa nhận diện được ảnh này.",
-        },
-        502,
-      );
+      const message =
+        upstream.status === 429
+          ? "Gemini đã hết quota. Hãy thử lại sau."
+          : upstream.status === 401 || upstream.status === 403
+            ? "Gemini từ chối API key. Hãy kiểm tra secret GEMINI_API_KEY."
+            : upstream.status === 404
+              ? "Không tìm thấy model Gemini. Hãy kiểm tra secret GEMINI_MODEL."
+              : "Gemini chưa nhận diện được ảnh này.";
+      const status =
+        upstream.status === 429 ? 429 : upstream.status >= 500 ? 502 : 424;
+      return response({ error: message }, status);
     }
     const text = generated.candidates?.[0]?.content?.parts
       ?.map((part: { text?: string }) => part.text ?? "")
@@ -155,6 +157,9 @@ Deno.serve(async (req) => {
       return response({ error: "Chưa lưu được kết quả OCR." }, 503);
     return response(result);
   } catch (error) {
+    if (error instanceof Error && error.name === "TimeoutError") {
+      return response({ error: "Gemini mất quá lâu để đọc ảnh. Hãy thử ảnh rõ hoặc cắt bớt phần thừa." }, 408);
+    }
     console.error(
       "ocr failed",
       error instanceof Error ? error.name : "Unknown",

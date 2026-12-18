@@ -175,10 +175,10 @@ export default function Library() {
   }
 
   return (
-    <Screen>
+    <Screen tab>
       <Heading
         title="Thư viện"
-        subtitle="Những điều đã học, luôn ở đây."
+        subtitle="Tìm và sắp xếp tài liệu đã lưu."
       />
 
       {selectionMode ? (
@@ -191,9 +191,10 @@ export default function Library() {
             padding: 12,
             borderRadius: 16,
             gap: 8,
+            flexWrap: "wrap",
           }}
         >
-          <View style={{ flex: 1 }}>
+          <View style={{ flexBasis: "100%" }}>
             <Text variant="titleMedium" style={{ fontWeight: "700" }}>
               Đã chọn: {selectedIds.length} / {list.length}
             </Text>
@@ -225,7 +226,8 @@ export default function Library() {
         </View>
       ) : (
         <Searchbar
-          placeholder="Tìm tên, môn học hoặc nội dung…"
+          accessibilityLabel="Tìm trong thư viện"
+          placeholder="Tìm tài liệu…"
           value={search}
           onChangeText={setSearch}
           elevation={0}
@@ -243,7 +245,7 @@ export default function Library() {
         <ScrollView
           horizontal
           showsHorizontalScrollIndicator={false}
-          contentContainerStyle={{ gap: 8, paddingVertical: 2 }}
+          contentContainerStyle={{ gap: 8, paddingVertical: 4 }}
         >
           <Chip
             selected={sourceFilter === "all" && !favorite && selectedFolder === "all"}
@@ -314,45 +316,23 @@ export default function Library() {
       )}
 
       {!selectionMode && (
-        <View style={{ flexDirection: "row", gap: 10 }}>
-          <Button
-            mode="contained"
-            icon="plus"
-            contentStyle={{ height: 44 }}
-            style={{ flex: 1, borderRadius: 14 }}
-            onPress={() => router.push("/import")}
-          >
-            Thêm tài liệu mới
+        <View style={{ flexDirection: "row", gap: 8, flexWrap: "wrap" }}>
+          <Button mode="contained" icon="plus" contentStyle={{ minHeight: 48 }}
+            style={{ flexGrow: 1 }} onPress={() => router.push("/import")}>
+            Thêm tài liệu
           </Button>
-          <Button
-            mode="outlined"
-            icon="account-group"
-            contentStyle={{ height: 44 }}
-            style={{ borderRadius: 14 }}
-            onPress={() => router.push("/community")}
-          >
-            Cộng đồng
-          </Button>
+          {list.length > 0 && (
+            <Button mode="outlined" icon="checkbox-multiple-marked-outline"
+              contentStyle={{ minHeight: 48 }} onPress={() => setSelectionMode(true)}>
+              Chọn
+            </Button>
+          )}
         </View>
       )}
 
-      <View
-        style={{
-          flexDirection: "row",
-          justifyContent: "space-between",
-          alignItems: "center",
-        }}
-      >
-        <Text variant="labelLarge">
-          {list.length} tài liệu{" "}
-          {selectedFolder !== "all" ? `(Thư mục: ${selectedFolder})` : ""}
-        </Text>
-        {!selectionMode && list.length > 0 && (
-          <Text variant="bodySmall" style={{ opacity: 0.6 }}>
-            Dí lâu để chọn xóa nhiều
-          </Text>
-        )}
-      </View>
+      <Text variant="labelLarge">
+        {list.length} tài liệu{selectedFolder !== "all" ? ` · ${selectedFolder}` : ""}
+      </Text>
 
       {isLoading ? (
         <Loading />
