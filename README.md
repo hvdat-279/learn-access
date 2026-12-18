@@ -2,6 +2,12 @@
 
 Ứng dụng học tập React Native + Expo Router: nhập tài liệu → OCR offline → sửa văn bản → AI tóm tắt có đối chiếu nguồn → đọc/nghe → lưu và đồng bộ.
 
+Nâng cấp mới: **đối chiếu OCR theo vùng ảnh**, sửa/xác nhận từng đoạn, mở vùng nguồn
+từ tóm tắt và tô vùng nguồn khi nghe. Cần build native mới và nhập tài liệu mới để
+có tọa độ; OCR cloud và dữ liệu cũ vẫn dùng được với toàn trang.
+Xem [hướng dẫn và giới hạn](docs/OCR-SOURCE-REVIEW.md),
+[công cụ đánh giá OCR](research/ocr/README.md).
+
 ## Chạy ứng dụng
 
 Yêu cầu Node.js 24 và npm. Routes nằm trong `src/app/`.

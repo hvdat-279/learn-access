@@ -1,9 +1,11 @@
 import { File, Directory, Paths } from "expo-file-system";
 import * as Crypto from "expo-crypto";
 import { manipulateAsync, SaveFormat } from "expo-image-manipulator";
+import { Image } from "react-native";
 import { ocr, pdf } from "./native";
 import { repository, createDocument } from "./repository";
 import { validateFile, MAX_PAGES, type Document } from "../domain/model";
+import { normalizeOcrPage } from "../domain/ocr";
 
 export async function prepare(
   ownerId: string,
@@ -77,11 +79,16 @@ export async function prepare(
         document.pages.push({ id, uri: dest.uri, status: "pending" });
       }
     } else {
-      const normalized = await manipulateAsync(
-        asset.uri,
-        [{ resize: { width: 1024 } }],
-        { compress: 0.55, format: SaveFormat.JPEG },
-      );
+      const { width, height } = await Image.getSize(asset.uri);
+      // Preserve small text while bounding memory. Never enlarge a small image.
+      const resize =
+        Math.max(width, height) > 2048
+          ? [{ resize: width >= height ? { width: 2048 } : { height: 2048 } }]
+          : [];
+      const normalized = await manipulateAsync(asset.uri, resize, {
+        compress: 0.9,
+        format: SaveFormat.JPEG,
+      });
       const id = Crypto.randomUUID();
       const dest = new File(directory, id + ".jpg");
       await new File(normalized.uri).move(dest);
@@ -105,24 +112,34 @@ export async function recognizeDocument(
     if (signal.aborted) break;
     if (current.pages[i].status === "done") continue;
     try {
-      const texts = await ocr.recognize(current.pages[i].uri);
+      const result = normalizeOcrPage(
+        ocr.recognizePage
+          ? await ocr.recognizePage(current.pages[i].uri)
+          : {
+              engine: "legacy",
+              blocks: (await ocr.recognize(current.pages[i].uri)).map(
+                (text) => ({ text }),
+              ),
+            },
+      );
       if (signal.aborted) break;
-      if (!texts.some((t) => t.trim()))
+      if (!result.blocks.length)
         throw new Error(
           "Không tìm thấy chữ. Hãy chụp lại rõ hơn hoặc nhập văn bản thủ công.",
         );
       current.blocks = [
         ...current.blocks.filter((b) => b.page !== i + 1),
-        ...texts
-          .filter((t) => t.trim())
-          .map((text) => ({
-            id: Crypto.randomUUID(),
-            page: i + 1,
-            text,
-            original: text,
-          })),
+        ...result.blocks.map((region) => ({
+          ...region,
+          id: Crypto.randomUUID(),
+          page: i + 1,
+          original: region.text,
+        })),
       ].sort((a, b) => a.page - b.page);
       current.pages[i].status = "done";
+      current.pages[i].imageWidth = result.imageWidth;
+      current.pages[i].imageHeight = result.imageHeight;
+      current.pages[i].ocrEngine = result.engine;
       current.pages[i].error = undefined;
     } catch (error) {
       current.pages[i].status = "error";
@@ -134,7 +151,10 @@ export async function recognizeDocument(
     await repository.save(current, false);
     onProgress({ ...current, pages: [...current.pages] }, i + 1);
   }
-  const changed = originalText !== current.blocks.map((b) => b.text).join("\n");
+  const changed =
+    originalText !== current.blocks.map((b) => b.text).join("\n") ||
+    document.blocks.map((block) => block.id).join(",") !==
+      current.blocks.map((block) => block.id).join(",");
 
   // Tự động nhận diện tiêu đề bài học từ dòng đầu tiên nếu tiêu đề đang là mặc định
   let nextTitle = current.title;

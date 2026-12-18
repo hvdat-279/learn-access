@@ -27,6 +27,37 @@ public class LearnAccessNativeModule: Module {
   AsyncFunction("pageCount") { (uri: String) throws -> Int in
    return try self.document(uri).pageCount
   }
+  // New API is additive so older app builds can still use recognize().
+  AsyncFunction("recognizeRegions") { (uri: String) async throws -> [String: Any] in
+   let url = try self.localURL(uri)
+   guard let source = UIImage(contentsOfFile: url.path), source.size.width > 0, source.size.height > 0 else {
+    throw NSError(domain: "LearnAccess", code: 3, userInfo: [NSLocalizedDescriptionKey: "Không đọc được ảnh."])
+   }
+   // Render orientation into the pixels. ML Kit and the displayed page then share one frame.
+   let format = UIGraphicsImageRendererFormat(); format.scale = 1; format.opaque = true
+   let image = UIGraphicsImageRenderer(size: source.size, format: format).image { context in
+    UIColor.white.setFill(); context.fill(CGRect(origin: .zero, size: source.size))
+    source.draw(in: CGRect(origin: .zero, size: source.size))
+   }
+   let input = VisionImage(image: image)
+   input.orientation = .up
+   let recognizer = TextRecognizer.textRecognizer(options: TextRecognizerOptions())
+   let result = try await recognizer.process(input)
+   let width = image.size.width
+   let height = image.size.height
+   let bounds = CGRect(origin: .zero, size: image.size)
+   let blocks: [[String: Any]] = result.blocks.filter { !$0.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }.map { block in
+    var region: [String: Any] = ["text": block.text]
+    let box = block.frame.intersection(bounds)
+    if !box.isNull && box.width > 0 && box.height > 0 {
+     region["bbox"] = ["x": Double(box.minX / width), "y": Double(box.minY / height),
+      "width": Double(box.width / width), "height": Double(box.height / height)]
+    }
+    return region
+   }
+   return ["blocks": blocks, "engine": "mlkit-latin-ios-9.0.0",
+    "imageWidth": Double(width), "imageHeight": Double(height)]
+  }
   AsyncFunction("renderPage") { (uri: String, index: Int) throws -> String in
    let pdf = try self.document(uri)
    guard (1...5).contains(pdf.pageCount), let page = pdf.page(at: index) else { throw NSError(domain: "LearnAccess", code: 4, userInfo: [NSLocalizedDescriptionKey: "PDF chỉ hỗ trợ 1 đến 5 trang."]) }

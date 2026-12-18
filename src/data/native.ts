@@ -2,11 +2,13 @@ import { requireOptionalNativeModule } from "expo-modules-core";
 import * as Crypto from "expo-crypto";
 import { File } from "expo-file-system";
 import { manipulateAsync, SaveFormat } from "expo-image-manipulator";
-import type { OcrService, PdfService } from "../domain/model";
+import type { OcrPageResult, OcrService, PdfService } from "../domain/model";
+import { normalizeOcrPage } from "../domain/ocr";
 import { invokeAuthenticated } from "./functions";
 
 type NativeApi = {
   recognize(uri: string): Promise<string[]>;
+  recognizeRegions?(uri: string): Promise<OcrPageResult>;
   pageCount(uri: string): Promise<number>;
   renderPage(uri: string, page: number): Promise<string>;
 };
@@ -90,26 +92,45 @@ function native() {
 }
 
 export const ocr: OcrService = {
-  recognize: async (uri) => {
-    const mod = requireOptionalNativeModule<NativeApi>("LearnAccessNative");
-    if (mod) {
+  recognize: async (uri) =>
+    (await recognizePage(uri)).blocks.map((block) => block.text),
+  recognizePage,
+};
+
+async function recognizePage(uri: string): Promise<OcrPageResult> {
+  const mod = requireOptionalNativeModule<NativeApi>("LearnAccessNative");
+  if (mod) {
+    if (typeof mod.recognizeRegions === "function") {
       try {
-        const results = await mod.recognize(uri);
-        if (results && results.length > 0) return results;
+        const result = normalizeOcrPage(await mod.recognizeRegions(uri));
+        if (result.blocks.length) return result;
       } catch {
-        // Fallback to Gemini OCR below
+        // Existing builds and failed regional OCR can still return plain text.
       }
     }
-    // Fallback qua Supabase; Gemini key không nằm trong ứng dụng.
-    const cloudTexts = await geminiVisionOcr(uri);
-    if (cloudTexts && cloudTexts.length > 0) {
-      return cloudTexts;
+    try {
+      const results = await mod.recognize(uri);
+      if (results?.some((text) => text.trim()))
+        return normalizeOcrPage({
+          engine: "mlkit-legacy",
+          blocks: results.map((text) => ({ text })),
+        });
+    } catch {
+      // Fallback to Gemini OCR below
     }
-    throw new Error(
-      "Không tìm thấy chữ trong ảnh. Hãy chụp rõ nét hơn hoặc dán văn bản thủ công.",
-    );
-  },
-};
+  }
+  // Fallback qua Supabase; Gemini key không nằm trong ứng dụng.
+  const cloudTexts = await geminiVisionOcr(uri);
+  if (cloudTexts && cloudTexts.length > 0) {
+    return normalizeOcrPage({
+      engine: "gemini",
+      blocks: cloudTexts.map((text) => ({ text })),
+    });
+  }
+  throw new Error(
+    "Không tìm thấy chữ trong ảnh. Hãy chụp rõ nét hơn hoặc dán văn bản thủ công.",
+  );
+}
 
 export const pdf: PdfService = {
   pageCount: (uri) => native().pageCount(uri),

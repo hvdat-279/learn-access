@@ -1,3 +1,25 @@
+/** Coordinates relative to the upright page image, in the range [0, 1]. */
+export type SourceBox = {
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+};
+
+export type OcrRegion = {
+  text: string;
+  bbox?: SourceBox;
+  /** Raw model score, not a calibrated probability of correctness. */
+  confidence?: number;
+};
+
+export type OcrPageResult = {
+  blocks: OcrRegion[];
+  engine: string;
+  imageWidth?: number;
+  imageHeight?: number;
+};
+
 export type Block = {
   id: string;
   page: number;
@@ -5,6 +27,9 @@ export type Block = {
   text: string;
   highlight?: "yellow" | "green" | "blue" | "none";
   note?: string;
+  bbox?: SourceBox;
+  confidence?: number;
+  reviewedAt?: string;
 };
 
 export type Page = {
@@ -13,6 +38,9 @@ export type Page = {
   remotePath?: string;
   status: "pending" | "done" | "error";
   error?: string;
+  imageWidth?: number;
+  imageHeight?: number;
+  ocrEngine?: string;
 };
 
 export type Citation = { text: string; sourceBlockIds: string[] };
@@ -87,6 +115,7 @@ export interface DocumentRepository {
 
 export interface OcrService {
   recognize(uri: string): Promise<string[]>;
+  recognizePage?(uri: string): Promise<OcrPageResult>;
 }
 
 export interface PdfService {
@@ -132,9 +161,25 @@ export function editBlock(
   if (document.blocks.find((b) => b.id === id)?.text === text) return document;
   return {
     ...document,
-    blocks: document.blocks.map((b) => (b.id === id ? { ...b, text } : b)),
+    blocks: document.blocks.map((b) =>
+      b.id === id ? { ...b, text, reviewedAt: undefined } : b,
+    ),
     version: document.version + 1,
     updatedAt: new Date().toISOString(),
+  };
+}
+
+/** Reviewing unchanged text must not invalidate summaries or source links. */
+export function reviewBlock(document: Document, id: string): Document {
+  if (!document.blocks.some((block) => block.id === id))
+    throw new Error("Không tìm thấy đoạn văn.");
+  const now = new Date().toISOString();
+  return {
+    ...document,
+    blocks: document.blocks.map((block) =>
+      block.id === id ? { ...block, reviewedAt: now } : block,
+    ),
+    updatedAt: now,
   };
 }
 
@@ -146,9 +191,10 @@ export function setBlockHighlight(
   return {
     ...document,
     blocks: document.blocks.map((b) =>
-      b.id === id ? { ...b, highlight: highlight === "none" ? undefined : highlight } : b,
+      b.id === id
+        ? { ...b, highlight: highlight === "none" ? undefined : highlight }
+        : b,
     ),
-    version: document.version + 1,
     updatedAt: new Date().toISOString(),
   };
 }
@@ -163,7 +209,6 @@ export function setBlockNote(
     blocks: document.blocks.map((b) =>
       b.id === id ? { ...b, note: note.trim() || undefined } : b,
     ),
-    version: document.version + 1,
     updatedAt: new Date().toISOString(),
   };
 }
@@ -175,7 +220,6 @@ export function setDocumentFolder(
   return {
     ...document,
     folder: folder?.trim() || undefined,
-    version: document.version + 1,
     updatedAt: new Date().toISOString(),
   };
 }
@@ -189,7 +233,6 @@ export function setDocumentPublic(
     ...document,
     isPublic,
     authorName: authorName ?? document.authorName,
-    version: document.version + 1,
     updatedAt: new Date().toISOString(),
   };
 }
@@ -216,7 +259,7 @@ export function applySummary(
 ): Document {
   if (document.version !== version)
     throw new Error("Văn bản đã thay đổi. Hãy tạo lại tóm tắt.");
-  
+
   // Tự động tạo Flashcards từ các thuật ngữ và ý chính
   const flashcards: Flashcard[] = [
     ...summary.terms.map((t, idx) => {
@@ -247,10 +290,7 @@ export function applySummary(
   };
 }
 
-export function applyQuiz(
-  document: Document,
-  quiz: QuizQuestion[],
-): Document {
+export function applyQuiz(document: Document, quiz: QuizQuestion[]): Document {
   return {
     ...document,
     ai: {

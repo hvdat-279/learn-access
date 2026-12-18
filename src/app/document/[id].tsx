@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { Image, ScrollView, View, AppState, Platform, Pressable } from "react-native";
+import { ScrollView, View, AppState, Platform, Pressable } from "react-native";
 import {
   Button,
   Text,
@@ -21,7 +21,15 @@ import * as Print from "expo-print";
 import * as Sharing from "expo-sharing";
 import { File, Paths } from "expo-file-system";
 import { Screen, Heading, Panel, Notice, Loading } from "../../ui/components";
-import { useAuth, useDocument, refreshDocuments, refreshPublicDocuments } from "../../ui/provider";
+import { SourceImage } from "../../ui/source-image";
+import { SourceReview } from "../../ui/source-review";
+import { speechSourceIds } from "../../domain/ocr";
+import {
+  useAuth,
+  useDocument,
+  refreshDocuments,
+  refreshPublicDocuments,
+} from "../../ui/provider";
 import { useSettings } from "../../ui/store";
 import { repository, preference } from "../../data/repository";
 import { ai } from "../../data/ai";
@@ -30,6 +38,7 @@ import {
   applyQuiz,
   applyFlashcards,
   editBlock,
+  reviewBlock,
   setBlockHighlight,
   setBlockNote,
   setDocumentFolder,
@@ -261,7 +270,9 @@ function Reader({ document }: { document: Document }) {
   ]);
 
   const [tab, setTab] = useState("text");
-  const [studyMode, setStudyMode] = useState<"flashcards" | "quiz">("flashcards");
+  const [studyMode, setStudyMode] = useState<"flashcards" | "quiz">(
+    "flashcards",
+  );
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
   const [consent, setConsent] = useState(false);
@@ -270,16 +281,21 @@ function Reader({ document }: { document: Document }) {
   const [title, setTitle] = useState(document.title);
   const [deleting, setDeleting] = useState(false);
   const [highlight, setHighlight] = useState("");
+  const [sourceId, setSourceId] = useState<string | null>(null);
   const [showImages, setShowImages] = useState(false);
   const [playing, setPlaying] = useState(false);
   const [index, setIndex] = useState(document.progress.index);
-  const [mode, setMode] = useState<"original" | "summary">(document.progress.mode);
+  const [mode, setMode] = useState<"original" | "summary">(
+    document.progress.mode,
+  );
 
   // Thư mục & Xuất file & Chia sẻ
   const [folderDialog, setFolderDialog] = useState(false);
   const [folderText, setFolderText] = useState(document.folder || "");
   const [communityDialog, setCommunityDialog] = useState(false);
-  const [authorNameText, setAuthorNameText] = useState(document.authorName || email?.split("@")[0] || "Sinh viên");
+  const [authorNameText, setAuthorNameText] = useState(
+    document.authorName || email?.split("@")[0] || "Sinh viên",
+  );
   const [exporting, setExporting] = useState(false);
   const [cloning, setCloning] = useState(false);
 
@@ -300,7 +316,6 @@ function Reader({ document }: { document: Document }) {
   const [quizSubmitted, setQuizSubmitted] = useState(false);
 
   const scroll = useRef<React.ElementRef<typeof ScrollView>>(null);
-  const offsets = useRef<Record<string, number>>({});
   const playToken = useRef(0);
   const controller = useRef<AbortController | null>(null);
 
@@ -309,6 +324,16 @@ function Reader({ document }: { document: Document }) {
     void Speech.stop();
     setPlaying(false);
   }, []);
+
+  // Never continue speaking an obsolete snapshot after edits or sync updates.
+  useEffect(() => {
+    const token = ++playToken.current;
+    void Speech.stop()
+      .then(() => {
+        if (token === playToken.current) setPlaying(false);
+      })
+      .catch(() => {});
+  }, [document.version]);
 
   useFocusEffect(
     useCallback(
@@ -360,7 +385,9 @@ function Reader({ document }: { document: Document }) {
 
   function withConsent(task: () => Promise<void>) {
     if (isGuest) {
-      setAuthReason("sử dụng tính năng AI Gemini tóm tắt và giải thích bài học (mỗi tài khoản nhận 20 lượt AI miễn phí mỗi ngày)");
+      setAuthReason(
+        "sử dụng tính năng AI Gemini tóm tắt và giải thích bài học (mỗi tài khoản nhận 20 lượt AI miễn phí mỗi ngày)",
+      );
       setAuthDialog(true);
       return;
     }
@@ -399,7 +426,8 @@ function Reader({ document }: { document: Document }) {
       ai: {
         version,
         summary: latest.ai?.version === version ? latest.ai.summary : undefined,
-        flashcards: latest.ai?.version === version ? latest.ai.flashcards : undefined,
+        flashcards:
+          latest.ai?.version === version ? latest.ai.flashcards : undefined,
         quiz: latest.ai?.version === version ? latest.ai.quiz : undefined,
         explanations: {
           ...(latest.ai?.version === version ? latest.ai.explanations : {}),
@@ -539,7 +567,7 @@ function Reader({ document }: { document: Document }) {
             </div>
 
             ${
-              document.ai?.summary
+              document.ai?.version === document.version && document.ai?.summary
                 ? `
               <h2>TÓM TẮT TRỌNG TÂM</h2>
               <div class="summary-box">
@@ -563,6 +591,7 @@ function Reader({ document }: { document: Document }) {
             }
 
             ${
+              document.ai?.version === document.version &&
               document.ai?.quiz?.length
                 ? `
               <h2>CÂU HỎI ÔN TẬP (QUIZ)</h2>
@@ -636,30 +665,31 @@ function Reader({ document }: { document: Document }) {
         }
       }
     } catch (e) {
-      setError("Không thể xuất file: " + (e instanceof Error ? e.message : String(e)));
+      setError(
+        "Không thể xuất file: " + (e instanceof Error ? e.message : String(e)),
+      );
     } finally {
       setExporting(false);
     }
   }
 
   function source(blockId: string) {
-    setTab("text");
+    if (!document.blocks.some((block) => block.id === blockId)) {
+      setError(
+        "Không tìm thấy đoạn nguồn. Hãy tạo lại nội dung AI từ văn bản hiện tại.",
+      );
+      return;
+    }
+    stop();
     setHighlight(blockId);
-    setTimeout(
-      () =>
-        scroll.current?.scrollTo({
-          y: offsets.current[blockId] ?? 0,
-          animated: false,
-        }),
-      180,
-    );
+    setSourceId(blockId);
   }
 
-  async function play(start: number) {
+  async function play(start: number, readingMode = mode) {
     stop();
     const current = document;
     if (!current) return;
-    const segments = speechSegments(current, mode);
+    const segments = speechSegments(current, readingMode);
     if (!segments.length) {
       setError("Chưa có nội dung để nghe.");
       return;
@@ -676,9 +706,13 @@ function Reader({ document }: { document: Document }) {
       setIndex(position);
       const latest = await repository.get(id, ownerId);
       if (token !== playToken.current) return;
+      if (latest && latest.version !== current.version) {
+        stop();
+        return;
+      }
       if (latest && isOwner)
         await repository.save(
-          { ...latest, progress: { mode, index: position } },
+          { ...latest, progress: { mode: readingMode, index: position } },
           false,
         );
       if (token !== playToken.current) return;
@@ -710,6 +744,18 @@ function Reader({ document }: { document: Document }) {
 
   const stale = document.ai && document.ai.version !== document.version;
   const segments = speechSegments(document, mode);
+  const listeningSourceIds = speechSourceIds(document, mode, index);
+  const listeningPages = [
+    ...new Set(
+      document.blocks
+        .filter((block) => listeningSourceIds.includes(block.id))
+        .map((block) => block.page),
+    ),
+  ];
+  const imageBlocks = document.blocks.filter(
+    (block) => document.pages[block.page - 1],
+  );
+  const reviewedCount = imageBlocks.filter((block) => block.reviewedAt).length;
 
   // Flashcards chuẩn bị
   const flashcards = document.ai?.flashcards ?? [];
@@ -738,7 +784,9 @@ function Reader({ document }: { document: Document }) {
           icon="arrow-left"
           size={24}
           style={{ margin: 0 }}
-          onPress={() => (router.canGoBack() ? router.back() : router.replace("/"))}
+          onPress={() =>
+            router.canGoBack() ? router.back() : router.replace("/")
+          }
         />
 
         <View style={{ flexDirection: "row", alignItems: "center" }}>
@@ -771,11 +819,15 @@ function Reader({ document }: { document: Document }) {
               accessibilityLabel="Chia sẻ cộng đồng"
               onPress={() => {
                 if (isGuest) {
-                  setAuthReason("chia sẻ bài học của bạn lên Cộng đồng học tập");
+                  setAuthReason(
+                    "chia sẻ bài học của bạn lên Cộng đồng học tập",
+                  );
                   setAuthDialog(true);
                   return;
                 }
-                setAuthorNameText(document.authorName || email?.split("@")[0] || "Sinh viên");
+                setAuthorNameText(
+                  document.authorName || email?.split("@")[0] || "Sinh viên",
+                );
                 setCommunityDialog(true);
               }}
             />
@@ -818,7 +870,9 @@ function Reader({ document }: { document: Document }) {
           }
         }}
       >
-        <View style={{ flexDirection: "row", alignItems: "flex-start", gap: 8 }}>
+        <View
+          style={{ flexDirection: "row", alignItems: "flex-start", gap: 8 }}
+        >
           <Text
             variant="headlineSmall"
             style={{ fontWeight: "800", flex: 1, lineHeight: 30 }}
@@ -907,13 +961,18 @@ function Reader({ document }: { document: Document }) {
             disabled={cloning}
             onPress={() => {
               if (isGuest) {
-                setAuthReason("lưu tài liệu này về Thư viện cá nhân để học và làm Quiz offline");
+                setAuthReason(
+                  "lưu tài liệu này về Thư viện cá nhân để học và làm Quiz offline",
+                );
                 setAuthDialog(true);
                 return;
               }
               safe(async () => {
                 setCloning(true);
-                const clone = await repository.cloneToMyLibrary(document, ownerId);
+                const clone = await repository.cloneToMyLibrary(
+                  document,
+                  ownerId,
+                );
                 await refreshDocuments();
                 setCloning(false);
                 router.replace(`/document/${clone.id}`);
@@ -947,10 +1006,38 @@ function Reader({ document }: { document: Document }) {
         keyboardShouldPersistTaps="handled"
       >
         {!!error && <Notice error text={error} />}
+        {stale && (
+          <Notice text="Văn bản nguồn đã thay đổi. Nội dung AI thuộc phiên bản cũ; mở Tóm tắt để tạo lại trước khi nghe hoặc ôn tập." />
+        )}
 
         {/* Tab 1: VĂN BẢN (Text) - Không bị chia ô vụn vặt, tràn to toàn màn hình */}
         {tab === "text" && (
           <View style={{ gap: 12 }}>
+            {imageBlocks.length > 0 && (
+              <Panel>
+                <Text variant="titleMedium">Kiểm chứng trước khi học</Text>
+                <Text>
+                  Đã đối chiếu {reviewedCount}/{imageBlocks.length} đoạn với ảnh
+                  gốc.
+                </Text>
+                <ProgressBar progress={reviewedCount / imageBlocks.length} />
+                <Button
+                  icon="text-box-search-outline"
+                  onPress={() =>
+                    source(
+                      (
+                        imageBlocks.find((block) => !block.reviewedAt) ??
+                        imageBlocks[0]
+                      ).id,
+                    )
+                  }
+                >
+                  {reviewedCount === imageBlocks.length
+                    ? "Xem lại nguồn"
+                    : "Đối chiếu từng đoạn"}
+                </Button>
+              </Panel>
+            )}
             {/* Thanh công cụ xem ảnh và cỡ chữ */}
             <View
               style={{
@@ -1010,16 +1097,15 @@ function Reader({ document }: { document: Document }) {
                     marginBottom: 8,
                   }}
                 >
-                  {p.uri ? (
-                    <Image
-                      source={{ uri: p.uri }}
-                      resizeMode="contain"
-                      style={{ height: 320, width: "100%" }}
-                      accessibilityLabel={"Bản gốc trang " + (i + 1)}
-                    />
-                  ) : (
-                    <Notice text="Ảnh đang chờ tải từ bản đồng bộ." />
-                  )}
+                  <SourceImage
+                    page={p}
+                    pageNumber={i + 1}
+                    blocks={document.blocks.filter(
+                      (block) => block.page === i + 1,
+                    )}
+                    selectedIds={highlight ? [highlight] : []}
+                    onSelect={source}
+                  />
                 </View>
               ))}
 
@@ -1039,14 +1125,38 @@ function Reader({ document }: { document: Document }) {
                   <View
                     key={block.id}
                     style={{
-                      borderBottomWidth: idx < document.blocks.length - 1 ? 1 : 0,
+                      borderBottomWidth:
+                        idx < document.blocks.length - 1 ? 1 : 0,
                       borderBottomColor: t.colors.surfaceVariant,
                       paddingBottom: idx < document.blocks.length - 1 ? 16 : 0,
-                    }}
-                    onLayout={(e) => {
-                      offsets.current[block.id] = e.nativeEvent.layout.y;
+                      backgroundColor:
+                        highlight === block.id
+                          ? t.colors.primaryContainer
+                          : undefined,
                     }}
                   >
+                    <View
+                      style={{
+                        flexDirection: "row",
+                        alignItems: "center",
+                        flexWrap: "wrap",
+                        justifyContent: "space-between",
+                      }}
+                    >
+                      <Text variant="labelSmall">
+                        Trang {block.page} · Đoạn {idx + 1}
+                        {block.reviewedAt ? " · Đã kiểm tra" : ""}
+                      </Text>
+                      {document.pages[block.page - 1] && (
+                        <Button
+                          compact
+                          icon="image-search-outline"
+                          onPress={() => source(block.id)}
+                        >
+                          Đối chiếu ảnh
+                        </Button>
+                      )}
+                    </View>
                     <EditableBlock
                       block={block}
                       isOwner={isOwner}
@@ -1061,7 +1171,9 @@ function Reader({ document }: { document: Document }) {
                       onHighlight={async (color) => {
                         const latest = await repository.get(id, ownerId);
                         if (latest && isOwner)
-                          await update(setBlockHighlight(latest, block.id, color));
+                          await update(
+                            setBlockHighlight(latest, block.id, color),
+                          );
                       }}
                       onNote={async (note) => {
                         const latest = await repository.get(id, ownerId);
@@ -1089,7 +1201,9 @@ function Reader({ document }: { document: Document }) {
                     )}
                     {document.ai?.version === document.version &&
                       document.ai.explanations[block.id] && (
-                        <Notice text={document.ai.explanations[block.id].text} />
+                        <Notice
+                          text={document.ai.explanations[block.id].text}
+                        />
                       )}
                   </View>
                 ))}
@@ -1098,13 +1212,26 @@ function Reader({ document }: { document: Document }) {
 
             {!document.blocks.length && (
               <Panel>
-                <View style={{ gap: 12, alignItems: "center", paddingVertical: 12 }}>
-                  <Icon source="text-box-plus-outline" size={44} color={t.colors.primary} />
+                <View
+                  style={{ gap: 12, alignItems: "center", paddingVertical: 12 }}
+                >
+                  <Icon
+                    source="text-box-plus-outline"
+                    size={44}
+                    color={t.colors.primary}
+                  />
                   <Text variant="titleMedium" style={{ fontWeight: "700" }}>
                     Tài liệu chưa có nội dung văn bản
                   </Text>
-                  <Text style={{ textAlign: "center", opacity: 0.8, lineHeight: 20 }}>
-                    Bạn có thể bấm nút bên dưới để dán hoặc nhập nội dung bài học vào đây để ôn tập và tạo Quiz nhé!
+                  <Text
+                    style={{
+                      textAlign: "center",
+                      opacity: 0.8,
+                      lineHeight: 20,
+                    }}
+                  >
+                    Bạn có thể bấm nút bên dưới để dán hoặc nhập nội dung bài
+                    học vào đây để ôn tập và tạo Quiz nhé!
                   </Text>
                   {isOwner && (
                     <Button
@@ -1132,7 +1259,9 @@ function Reader({ document }: { document: Document }) {
                 cần độ chính xác cao.
               </Text>
               {document.pages.length > 0 && (
-                <View style={{ flexDirection: "row", gap: 8, flexWrap: "wrap" }}>
+                <View
+                  style={{ flexDirection: "row", gap: 8, flexWrap: "wrap" }}
+                >
                   {[...new Set(document.blocks.map((b) => b.page))].map(
                     (page) => (
                       <Chip
@@ -1164,10 +1293,6 @@ function Reader({ document }: { document: Document }) {
                 </Button>
               )}
             </Panel>
-
-            {stale && (
-              <Notice text="Văn bản đã được sửa. Bản tóm tắt bên dưới thuộc phiên bản cũ; hãy tạo lại trước khi sử dụng." />
-            )}
 
             {document.ai?.summary && (
               <>
@@ -1218,7 +1343,7 @@ function Reader({ document }: { document: Document }) {
                         icon="text-box-search-outline"
                         onPress={() => source(blockId)}
                       >
-                        Xem đoạn gốc
+                        Đối chiếu nguồn
                         {point.sourceBlockIds.length > 1 ? " " + (j + 1) : ""}
                       </Button>
                     ))}
@@ -1232,7 +1357,7 @@ function Reader({ document }: { document: Document }) {
                     <Text style={{ lineHeight: 25 }}>{term.text}</Text>
                     {term.sourceBlockIds.map((blockId) => (
                       <Button key={blockId} onPress={() => source(blockId)}>
-                        Xem đoạn gốc
+                        Đối chiếu nguồn
                       </Button>
                     ))}
                   </Panel>
@@ -1243,7 +1368,7 @@ function Reader({ document }: { document: Document }) {
         )}
 
         {/* Tab 3: ÔN TẬP THÔNG MINH (Study: Flashcards & Quiz) */}
-        {tab === "study" && (
+        {tab === "study" && !stale && (
           <>
             <SegmentedButtons
               value={studyMode}
@@ -1266,10 +1391,16 @@ function Reader({ document }: { document: Document }) {
                         alignItems: "center",
                       }}
                     >
-                      <Text variant="labelLarge" style={{ color: t.colors.primary }}>
+                      <Text
+                        variant="labelLarge"
+                        style={{ color: t.colors.primary }}
+                      >
                         THẺ {cardIndex + 1} / {flashcards.length}
                       </Text>
-                      <Chip compact icon={currentCard?.known ? "check" : "help"}>
+                      <Chip
+                        compact
+                        icon={currentCard?.known ? "check" : "help"}
+                      >
                         {currentCard?.known ? "Đã thuộc" : "Đang học"}
                       </Chip>
                     </View>
@@ -1360,14 +1491,18 @@ function Reader({ document }: { document: Document }) {
                           await update(applyFlashcards(document, updated));
                         }}
                       >
-                        {currentCard?.known ? "Đánh dấu chưa thuộc" : "Đã thuộc thẻ này"}
+                        {currentCard?.known
+                          ? "Đánh dấu chưa thuộc"
+                          : "Đã thuộc thẻ này"}
                       </Button>
                       <IconButton
                         icon="arrow-right"
                         disabled={cardIndex === flashcards.length - 1}
                         onPress={() => {
                           setCardFlipped(false);
-                          setCardIndex((i) => Math.min(flashcards.length - 1, i + 1));
+                          setCardIndex((i) =>
+                            Math.min(flashcards.length - 1, i + 1),
+                          );
                         }}
                       />
                     </View>
@@ -1392,9 +1527,13 @@ function Reader({ document }: { document: Document }) {
                   </Panel>
                 ) : (
                   <Panel>
-                    <Text variant="titleMedium">Chưa có thẻ ghi nhớ Flashcard</Text>
+                    <Text variant="titleMedium">
+                      Chưa có thẻ ghi nhớ Flashcard
+                    </Text>
                     <Text style={{ opacity: 0.7, lineHeight: 22 }}>
-                      Hãy tạo bản tóm tắt AI ở tab &quot;Tóm tắt&quot; để hệ thống tự động trích xuất các thuật ngữ thành bộ Flashcards, hoặc tạo câu hỏi trắc nghiệm ngay bên dưới!
+                      Hãy tạo bản tóm tắt AI ở tab &quot;Tóm tắt&quot; để hệ
+                      thống tự động trích xuất các thuật ngữ thành bộ
+                      Flashcards, hoặc tạo câu hỏi trắc nghiệm ngay bên dưới!
                     </Text>
                     <Button
                       mode="contained"
@@ -1421,19 +1560,19 @@ function Reader({ document }: { document: Document }) {
                           alignItems: "center",
                         }}
                       >
-                        <Text variant="titleMedium" style={{ fontWeight: "700" }}>
+                        <Text
+                          variant="titleMedium"
+                          style={{ fontWeight: "700" }}
+                        >
                           Đề kiểm tra kiến thức ({quiz.length} câu)
                         </Text>
-                        <Button
-                          icon="refresh"
-                          compact
-                          onPress={generateAiQuiz}
-                        >
+                        <Button icon="refresh" compact onPress={generateAiQuiz}>
                           Đổi đề mới
                         </Button>
                       </View>
                       <Text style={{ opacity: 0.7 }}>
-                        Chọn câu trả lời đúng nhất và nhấn &quot;Nộp bài &amp; Chấm điểm&quot;.
+                        Chọn câu trả lời đúng nhất và nhấn &quot;Nộp bài &amp;
+                        Chấm điểm&quot;.
                       </Text>
                     </Panel>
 
@@ -1447,14 +1586,31 @@ function Reader({ document }: { document: Document }) {
                           gap: 6,
                           borderLeftWidth: 4,
                           borderLeftColor:
-                            quizScore / quiz.length >= 0.7 ? "#22C55E" : "#EAB308",
+                            quizScore / quiz.length >= 0.7
+                              ? "#22C55E"
+                              : "#EAB308",
                         }}
                       >
-                        <Text variant="titleMedium" style={{ fontWeight: "700", color: t.colors.onSurface }}>
-                          {quizScore / quiz.length >= 0.7 ? "Hoàn thành xuất sắc!" : "Cần ôn tập thêm"}
+                        <Text
+                          variant="titleMedium"
+                          style={{
+                            fontWeight: "700",
+                            color: t.colors.onSurface,
+                          }}
+                        >
+                          {quizScore / quiz.length >= 0.7
+                            ? "Hoàn thành xuất sắc!"
+                            : "Cần ôn tập thêm"}
                         </Text>
-                        <Text variant="headlineSmall" style={{ fontWeight: "800", color: t.colors.onSurface }}>
-                          {quizScore} / {quiz.length} câu đúng ({Math.round((quizScore / quiz.length) * 100)}%)
+                        <Text
+                          variant="headlineSmall"
+                          style={{
+                            fontWeight: "800",
+                            color: t.colors.onSurface,
+                          }}
+                        >
+                          {quizScore} / {quiz.length} câu đúng (
+                          {Math.round((quizScore / quiz.length) * 100)}%)
                         </Text>
                       </View>
                     )}
@@ -1467,11 +1623,21 @@ function Reader({ document }: { document: Document }) {
                         <Panel key={q.id}>
                           <Text
                             variant="labelLarge"
-                            style={{ color: t.colors.primary, fontWeight: "700" }}
+                            style={{
+                              color: t.colors.primary,
+                              fontWeight: "700",
+                            }}
                           >
                             CÂU {qIndex + 1}:
                           </Text>
-                          <Text variant="titleMedium" style={{ fontWeight: "700", lineHeight: 24, color: t.colors.onSurface }}>
+                          <Text
+                            variant="titleMedium"
+                            style={{
+                              fontWeight: "700",
+                              lineHeight: 24,
+                              color: t.colors.onSurface,
+                            }}
+                          >
                             {q.question}
                           </Text>
 
@@ -1481,10 +1647,13 @@ function Reader({ document }: { document: Document }) {
                               const isSelected = selected === optIndex;
                               const isRightOption = optIndex === q.correctIndex;
 
-                              let bg = isSelected ? t.colors.surfaceVariant : undefined;
+                              let bg = isSelected
+                                ? t.colors.surfaceVariant
+                                : undefined;
                               let borderColor = isSelected
                                 ? t.colors.primary
-                                : (t.colors.outlineVariant ?? "rgba(150, 150, 150, 0.2)");
+                                : (t.colors.outlineVariant ??
+                                  "rgba(150, 150, 150, 0.2)");
 
                               if (quizSubmitted) {
                                 if (isRightOption) {
@@ -1511,9 +1680,15 @@ function Reader({ document }: { document: Document }) {
                                 >
                                   <RadioButton
                                     value={String(optIndex)}
-                                    status={isSelected ? "checked" : "unchecked"}
+                                    status={
+                                      isSelected ? "checked" : "unchecked"
+                                    }
                                     disabled={quizSubmitted}
-                                    color={quizSubmitted && isRightOption ? "#22C55E" : undefined}
+                                    color={
+                                      quizSubmitted && isRightOption
+                                        ? "#22C55E"
+                                        : undefined
+                                    }
                                     onPress={() => {
                                       setQuizAnswers({
                                         ...quizAnswers,
@@ -1521,7 +1696,15 @@ function Reader({ document }: { document: Document }) {
                                       });
                                     }}
                                   />
-                                  <Text style={{ flex: 1, lineHeight: 20, color: t.colors.onSurface }}>{opt}</Text>
+                                  <Text
+                                    style={{
+                                      flex: 1,
+                                      lineHeight: 20,
+                                      color: t.colors.onSurface,
+                                    }}
+                                  >
+                                    {opt}
+                                  </Text>
                                 </View>
                               );
                             })}
@@ -1536,7 +1719,9 @@ function Reader({ document }: { document: Document }) {
                                 borderRadius: 10,
                                 marginTop: 6,
                                 borderLeftWidth: 3,
-                                borderLeftColor: isCorrect ? "#22C55E" : "#EF4444",
+                                borderLeftColor: isCorrect
+                                  ? "#22C55E"
+                                  : "#EF4444",
                               }}
                             >
                               <Text
@@ -1545,9 +1730,18 @@ function Reader({ document }: { document: Document }) {
                                   color: isCorrect ? "#22C55E" : "#EF4444",
                                 }}
                               >
-                                {isCorrect ? "Đáp án chính xác" : "Chưa chính xác"}
+                                {isCorrect
+                                  ? "Đáp án chính xác"
+                                  : "Chưa chính xác"}
                               </Text>
-                              <Text style={{ marginTop: 4, fontSize: 13, lineHeight: 18, color: t.colors.onSurfaceVariant }}>
+                              <Text
+                                style={{
+                                  marginTop: 4,
+                                  fontSize: 13,
+                                  lineHeight: 18,
+                                  color: t.colors.onSurfaceVariant,
+                                }}
+                              >
                                 {q.explanation}
                               </Text>
                             </View>
@@ -1581,9 +1775,13 @@ function Reader({ document }: { document: Document }) {
                   </>
                 ) : (
                   <Panel>
-                    <Text variant="titleMedium">Chưa có bộ câu hỏi trắc nghiệm</Text>
+                    <Text variant="titleMedium">
+                      Chưa có bộ câu hỏi trắc nghiệm
+                    </Text>
                     <Text style={{ opacity: 0.7, lineHeight: 22 }}>
-                      Hệ thống có thể đọc nội dung bài học và tự động tạo ra một đề trắc nghiệm khách quan 5 câu để bạn kiểm tra độ hiểu bài ngay lập tức!
+                      Hệ thống có thể đọc nội dung bài học và tự động tạo ra một
+                      đề trắc nghiệm khách quan 5 câu để bạn kiểm tra độ hiểu
+                      bài ngay lập tức!
                     </Text>
                     <Button
                       mode="contained"
@@ -1670,6 +1868,33 @@ function Reader({ document }: { document: Document }) {
                 nghe.
               </Text>
             </Panel>
+            {listeningPages.map((pageNumber) => {
+              const page = document.pages[pageNumber - 1];
+              return page ? (
+                <Panel key={page.id}>
+                  <Text variant="titleMedium">
+                    {playing ? "Nguồn đang đọc" : "Nguồn đoạn đang chọn"}
+                  </Text>
+                  <SourceImage
+                    page={page}
+                    pageNumber={pageNumber}
+                    blocks={document.blocks.filter(
+                      (block) => block.page === pageNumber,
+                    )}
+                    selectedIds={listeningSourceIds}
+                    onSelect={(blockId) => {
+                      if (mode === "original")
+                        void play(
+                          document.blocks.findIndex(
+                            (block) => block.id === blockId,
+                          ),
+                        );
+                      else source(blockId);
+                    }}
+                  />
+                </Panel>
+              ) : null;
+            })}
             {segments.map((segment, i) => {
               const active = i === index;
               return (
@@ -1694,7 +1919,9 @@ function Reader({ document }: { document: Document }) {
                           : t.colors.onSurfaceVariant,
                       }}
                     >
-                      {active ? "Đang chọn · Đoạn " + (i + 1) : "Đoạn " + (i + 1)}
+                      {active
+                        ? "Đang chọn · Đoạn " + (i + 1)
+                        : "Đoạn " + (i + 1)}
                     </Text>
                     <Button
                       mode={active ? "contained" : "outlined"}
@@ -1720,6 +1947,37 @@ function Reader({ document }: { document: Document }) {
           </>
         )}
       </ScrollView>
+
+      <SourceReview
+        document={document}
+        blockId={sourceId}
+        editable={isOwner}
+        onDismiss={() => setSourceId(null)}
+        onSelect={source}
+        onListen={(blockId) => {
+          setSourceId(null);
+          setTab("listen");
+          setMode("original");
+          void play(
+            document.blocks.findIndex((block) => block.id === blockId),
+            "original",
+          );
+        }}
+        onSave={async (blockId, text, expectedText) => {
+          stop();
+          const latest = await repository.get(id, ownerId);
+          if (!latest || latest.ownerId !== ownerId || latest.deleted)
+            throw new Error("Không thể sửa tài liệu này.");
+          if (
+            latest.blocks.find((block) => block.id === blockId)?.text !==
+            expectedText
+          )
+            throw new Error(
+              "Đoạn văn đã thay đổi. Hãy hủy sửa và mở lại để xem bản mới nhất.",
+            );
+          await update(reviewBlock(editBlock(latest, blockId, text), blockId));
+        }}
+      />
 
       {/* Portal Dialogs */}
       <Portal>
@@ -1758,11 +2016,13 @@ function Reader({ document }: { document: Document }) {
               placeholder="Ví dụ: Triết học, Toán, Lập trình…"
             />
             <View style={{ flexDirection: "row", gap: 6, flexWrap: "wrap" }}>
-              {["Triết học", "Lập trình", "Toán", "Tiếng Anh", "Kinh tế"].map((f) => (
-                <Chip key={f} compact onPress={() => setFolderText(f)}>
-                  {f}
-                </Chip>
-              ))}
+              {["Triết học", "Lập trình", "Toán", "Tiếng Anh", "Kinh tế"].map(
+                (f) => (
+                  <Chip key={f} compact onPress={() => setFolderText(f)}>
+                    {f}
+                  </Chip>
+                ),
+              )}
             </View>
           </Dialog.Content>
           <Dialog.Actions>
@@ -1779,11 +2039,15 @@ function Reader({ document }: { document: Document }) {
         </Dialog>
 
         {/* Dialog Chia sẻ lên Cộng đồng */}
-        <Dialog visible={communityDialog} onDismiss={() => setCommunityDialog(false)}>
+        <Dialog
+          visible={communityDialog}
+          onDismiss={() => setCommunityDialog(false)}
+        >
           <Dialog.Title>Chia sẻ lên Cộng đồng</Dialog.Title>
           <Dialog.Content style={{ gap: 12 }}>
             <Text>
-              Khi chia sẻ công khai, các sinh viên khác có thể tìm thấy, đọc tóm tắt và làm bài Quiz của bạn trên tab Cộng đồng.
+              Khi chia sẻ công khai, các sinh viên khác có thể tìm thấy, đọc tóm
+              tắt và làm bài Quiz của bạn trên tab Cộng đồng.
             </Text>
             <TextInput
               mode="outlined"
@@ -1809,7 +2073,9 @@ function Reader({ document }: { document: Document }) {
               <Button
                 mode="contained"
                 onPress={async () => {
-                  await update(setDocumentPublic(document, true, authorNameText.trim()));
+                  await update(
+                    setDocumentPublic(document, true, authorNameText.trim()),
+                  );
                   await refreshPublicDocuments();
                   setCommunityDialog(false);
                 }}
@@ -1839,7 +2105,8 @@ function Reader({ document }: { document: Document }) {
               onPress={() =>
                 safe(async () => {
                   const latest = await repository.get(id, ownerId);
-                  if (latest && isOwner) await update({ ...latest, title: title.trim() });
+                  if (latest && isOwner)
+                    await update({ ...latest, title: title.trim() });
                   setRenaming(false);
                 })
               }

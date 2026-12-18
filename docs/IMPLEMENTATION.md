@@ -1,5 +1,15 @@
 # Tình trạng triển khai
 
+## Nâng cấp đối chiếu nguồn theo vùng ảnh
+
+- Native OCR Android/iOS có API bổ sung trả văn bản, bbox chuẩn hóa và kích thước ảnh.
+- Hiệu đính theo ảnh phóng vùng; lưu trạng thái kiểm tra thủ công, giữ OCR ban đầu.
+- Citation tóm tắt mở vùng nguồn, tab Nghe hiển thị nguồn của đoạn đang chọn.
+- Văn bản thay đổi làm AI cũ bị cảnh báo, không dùng để nghe/ôn tập/xuất AI cũ.
+- Có bộ chấm CER/WER và pilot VietOCR độc lập; chưa chạy trên bộ ảnh giáo trình thật.
+- Cần rebuild và nghiệm thu native; dữ liệu cũ/cloud không có bbox được hỗ trợ dự phòng.
+- Chi tiết và kịch bản nghiệm thu: [OCR-SOURCE-REVIEW.md](OCR-SOURCE-REVIEW.md).
+
 ## Đã có mã nguồn
 
 - Expo Router, Material 3, giao diện học tập tím chàm/vàng, Dark Mode.
